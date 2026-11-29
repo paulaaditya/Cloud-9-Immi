@@ -127,6 +127,14 @@ export interface FeaturedSeries {
   date?: string;
   map_name?: string;
   is_c9_match?: boolean;
+  /** vlr.gg catalog fields */
+  event_id?: string;
+  year?: number;
+  region?: string;
+  round?: string;
+  winner?: string | null;
+  team1_score?: number | null;
+  team2_score?: number | null;
 }
 
 export interface RosterEntry {
@@ -152,4 +160,65 @@ export interface CoachingReportResponse {
   player_reports: PlayerReportCard[];
   prescribed_drills: PrescribedDrill[];
   round_insights?: RoundCoachingInsight[];
+}
+
+export interface SeasonMapStat {
+  map_name: string;
+  played: number;
+  pick_rate: number;
+  /** % of rounds won by the attacking / defending side on this map (vlr.gg) */
+  atk_win: number | null;
+  def_win: number | null;
+}
+
+export interface SeasonPlayerStat {
+  player: string;
+  team: string | null;
+  agents: string[];
+  maps: number;
+  rounds: number;
+  rating: number | null;
+  acs: number | null;
+  kd: number | null;
+  kast: number | null;
+  adr: number | null;
+  hs: number | null;
+  k: number;
+  d: number;
+  a: number;
+  fk: number;
+  fd: number;
+}
+
+export interface SeasonAgentStat {
+  agent: string;
+  /** % of maps on which a team picked this agent */
+  pick_rate: number;
+}
+
+export interface VctEvent {
+  event_id: string;
+  name: string;
+  year: number;
+  region: string;
+  stage: string;
+  status: string;
+  dates?: string;
+}
+
+/** One event's stats, straight from vlr.gg's event stats + agents pages. */
+export interface SeasonStats {
+  event: VctEvent;
+  events: VctEvent[];
+  matches: number;
+  maps_played: number;
+  maps: SeasonMapStat[];
+  players: SeasonPlayerStat[];
+  agents: SeasonAgentStat[];
+  source: string;
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  text: string;
 }

@@ -1,4 +1,4 @@
-import { fetchFeaturedSeries, fetchCoachingReport, fetchRoundInsight } from "./api";
+import { fetchFeaturedSeries, fetchCoachingReport } from "./api";
 
 describe("API Service Client", () => {
   beforeEach(() => {
@@ -8,9 +8,9 @@ describe("API Service Client", () => {
   it("fetches featured series from /api/v1/featured-series", async () => {
     const mockSeries = [
       {
-        series_id: "vlr-c9-sen-2026",
+        series_id: "475898",
         teams: "Cloud9 vs Sentinels",
-        event: "VCT Americas 2026",
+        event: "VCT 2025: Americas Stage 1",
         is_cloud9: true,
       },
     ];
@@ -28,7 +28,7 @@ describe("API Service Client", () => {
 
   it("fetches coaching report from /api/v1/vlr/match/{id}/coaching-report", async () => {
     const mockReport = {
-      series_id: "vlr-c9-sen-2026",
+      series_id: "475898",
       team1_name: "Cloud9",
       team2_name: "Sentinels",
       games: [],
@@ -38,10 +38,10 @@ describe("API Service Client", () => {
       json: async () => mockReport,
     } as Response);
 
-    const result = await fetchCoachingReport("vlr-c9-sen-2026", 1);
+    const result = await fetchCoachingReport("475898", 1);
     expect(result).toEqual(mockReport);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/api/v1/vlr/match/vlr-c9-sen-2026/coaching-report?game_id=1",
+      "http://localhost:8000/api/v1/vlr/match/475898/coaching-report?game_id=1",
       expect.any(Object)
     );
   });
@@ -53,28 +53,8 @@ describe("API Service Client", () => {
       statusText: "Bad Gateway",
     } as Response);
 
-    await expect(fetchCoachingReport("vlr-c9-sen-2026", 1)).rejects.toThrow(
+    await expect(fetchCoachingReport("475898", 1)).rejects.toThrow(
       "Failed to fetch coaching report: 502 Bad Gateway"
-    );
-  });
-
-  it("fetches round insight from /api/v1/vlr/match/{id}/round/{round}/insight", async () => {
-    const mockInsight = {
-      round_number: 1,
-      narrative: "Round 1 Won",
-      win_prob_tax: -0.15,
-      tactical_directive: "Hold angle",
-    };
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => mockInsight,
-    } as Response);
-
-    const result = await fetchRoundInsight("vlr-c9-sen-2026", 1);
-    expect(result).toEqual(mockInsight);
-    expect(global.fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/api/v1/vlr/match/vlr-c9-sen-2026/round/1/insight",
-      expect.any(Object)
     );
   });
 });

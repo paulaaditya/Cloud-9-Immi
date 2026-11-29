@@ -20,7 +20,8 @@ class Settings(BaseSettings):
     BASE_DIR: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent
     # Project root (c9-oracle)
     PROJECT_ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent.parent
-    # Default data dir sibling to c9-oracle (c9 Hackathon/stl-hackathon-2026-grid-starter)
+    # Default GRID data dir sibling to c9-oracle (c9 Hackathon/stl-hackathon-2026-grid-starter);
+    # used by Scout and the GRID 2D replay.
     DEFAULT_DATA_DIR: pathlib.Path = (
         pathlib.Path(__file__).resolve().parent.parent.parent.parent
         / "stl-hackathon-2026-grid-starter"
@@ -63,6 +64,14 @@ class Settings(BaseSettings):
     @property
     def META_DIR(self) -> pathlib.Path:
         return self.DATA_DIR / "meta"
+
+    # Local model for the timeout advisor wording and match analyst. Leave LOCAL_MODEL_PATH empty to run offline.
+    # LOCAL_MODEL_PATH is a Hugging Face repo id or a local folder, e.g. Qwen/Qwen2.5-7B-Instruct or a finetuned
+    # checkpoint. Loaded directly via transformers + bitsandbytes (4bit/8bit) on GPU, or unquantized if empty.
+    LOCAL_MODEL_PATH: Optional[str] = None
+    LOCAL_MODEL_COMPRESSION: Optional[str] = "4bit"  # "4bit", "8bit" or empty/none for unquantized
+    LOCAL_SHARDS_PATH: Optional[str] = None  # legacy AirLLM setting kept for .env compatibility
+    LOCAL_MAX_NEW_TOKENS: int = 160
 
 
 @lru_cache()

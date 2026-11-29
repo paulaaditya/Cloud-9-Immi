@@ -1,70 +1,112 @@
-import { useCoachStore } from "./coachStore";
-import { RoundCoachingInsight } from "@/types/api";
+import { useCoachStore, ActiveReplayContext, PinnedMoment } from "./coachStore";
 
-describe("coachStore VLR extensions", () => {
+const SAMPLE_CONTEXT: ActiveReplayContext = {
+  gridSeriesId: "2775984",
+  gridGameId: "g1",
+  roundNumber: 4,
+  replayT: 32.5,
+  vodT: 412.5,
+};
+
+const SAMPLE_MOMENT: PinnedMoment = {
+  gridSeriesId: "2775984",
+  gridGameId: "g1",
+  roundNumber: 4,
+  replayT: 32.5,
+  vodT: 412.5,
+  pin: {
+    surface: "map",
+    x: 0.42,
+    y: 0.61,
+    region: "A Main",
+  },
+  summary: "Round 4 at A Main",
+};
+
+describe("coachStore state and actions", () => {
   beforeEach(() => {
     useCoachStore.setState({
-      selectedSeriesId: "vlr-c9-sen-2026",
+      selectedSeriesId: "",
       currentGameIndex: 0,
       selectedPlayerId: null,
-      selectedMistakeId: null,
-      isPlaying: false,
       currentRound: 1,
       totalRounds: 24,
-      selectedMistake: null,
-      selectedRoundInsight: null,
+      chatMessages: [],
+      activeReplayContext: null,
+      pinnedMoment: null,
     });
   });
 
-  it("initializes with vlr-c9-sen-2026 as default selectedSeriesId", () => {
-    // Reset to initial store configuration
+  it("starts with no match selected (AppShell picks one from the vlr.gg list)", () => {
     const initialStore = useCoachStore.getInitialState();
-    expect(initialStore.selectedSeriesId).toBe("vlr-c9-sen-2026");
+    expect(initialStore.selectedSeriesId).toBe("");
+    expect(initialStore.currentGameIndex).toBe(0);
+    expect(initialStore.currentRound).toBe(1);
+    expect(initialStore.totalRounds).toBe(24);
   });
 
-  it("manages matchId and selectedRoundInsight correctly", () => {
+  it("updates currentRound, totalRounds, and selectedPlayerId", () => {
     const store = useCoachStore.getState();
-    store.setMatchId("vlr-773435");
-    expect(useCoachStore.getState().selectedSeriesId).toBe("vlr-773435");
+    store.setCurrentRound(7);
+    store.setTotalRounds(26);
+    store.setSelectedPlayerId("OXY");
 
-    const sampleInsight: RoundCoachingInsight = {
-      round_number: 1,
-      narrative: "Round 1 won by Cloud9",
-      win_prob_tax: -0.15,
-      tactical_directive: "Hold crossfire",
-      recommended_drill: {
-        drill_name: "Trade drill",
-        target_players: ["OXY"],
-        drill_objective: "Trade fast",
-        setup_steps: [],
-        success_criterion: "100%",
-      },
-    };
-    store.setSelectedRoundInsight(sampleInsight);
-    expect(useCoachStore.getState().selectedRoundInsight?.round_number).toBe(1);
-    expect(useCoachStore.getState().selectedRoundInsight?.tactical_directive).toBe("Hold crossfire");
+    const state = useCoachStore.getState();
+    expect(state.currentRound).toBe(7);
+    expect(state.totalRounds).toBe(26);
+    expect(state.selectedPlayerId).toBe("OXY");
   });
 
-  it("resets selectedRoundInsight when matchId changes", () => {
+  it("updates activeReplayContext and pinnedMoment", () => {
     const store = useCoachStore.getState();
-    const sampleInsight: RoundCoachingInsight = {
-      round_number: 2,
-      narrative: "Round 2 lost by Cloud9",
-      win_prob_tax: -0.22,
-      tactical_directive: "Utility support",
-      recommended_drill: {
-        drill_name: "Flash timing",
-        target_players: ["Xeppaa"],
-        drill_objective: "Pop flash on contact",
-        setup_steps: [],
-        success_criterion: "80%",
-      },
-    };
-    store.setSelectedRoundInsight(sampleInsight);
-    expect(useCoachStore.getState().selectedRoundInsight).not.toBeNull();
+    store.setActiveReplayContext(SAMPLE_CONTEXT);
+    store.setPinnedMoment(SAMPLE_MOMENT);
+
+    const state = useCoachStore.getState();
+    expect(state.activeReplayContext).toEqual(SAMPLE_CONTEXT);
+    expect(state.pinnedMoment).toEqual(SAMPLE_MOMENT);
+  });
+
+  it("resets map index, round, player, activeReplayContext, and pinnedMoment on setMatchId", () => {
+    const store = useCoachStore.getState();
+    store.setGameIndex(2);
+    store.setCurrentRound(9);
+    store.setSelectedPlayerId("OXY");
+    store.setActiveReplayContext(SAMPLE_CONTEXT);
+    store.setPinnedMoment(SAMPLE_MOMENT);
 
     store.setMatchId("vlr-99999");
-    expect(useCoachStore.getState().selectedSeriesId).toBe("vlr-99999");
-    expect(useCoachStore.getState().selectedRoundInsight).toBeNull();
+
+    const state = useCoachStore.getState();
+    expect(state.selectedSeriesId).toBe("vlr-99999");
+    expect(state.currentGameIndex).toBe(0);
+    expect(state.currentRound).toBe(1);
+    expect(state.selectedPlayerId).toBeNull();
+    expect(state.activeReplayContext).toBeNull();
+    expect(state.pinnedMoment).toBeNull();
+  });
+
+  it("resets round, activeReplayContext, and pinnedMoment on setGameIndex", () => {
+    const store = useCoachStore.getState();
+    store.setCurrentRound(12);
+    store.setActiveReplayContext(SAMPLE_CONTEXT);
+    store.setPinnedMoment(SAMPLE_MOMENT);
+
+    store.setGameIndex(1);
+
+    const state = useCoachStore.getState();
+    expect(state.currentGameIndex).toBe(1);
+    expect(state.currentRound).toBe(1);
+    expect(state.activeReplayContext).toBeNull();
+    expect(state.pinnedMoment).toBeNull();
+  });
+
+  it("appends and clears chat messages", () => {
+    const store = useCoachStore.getState();
+    store.addChatMessage({ role: "user", text: "Why did we lose A?" });
+    expect(useCoachStore.getState().chatMessages).toHaveLength(1);
+
+    store.clearChat();
+    expect(useCoachStore.getState().chatMessages).toEqual([]);
   });
 });

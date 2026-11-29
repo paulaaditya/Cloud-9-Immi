@@ -1,174 +1,115 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { GameSelectionTool } from "./GameSelectionTool";
 import { FeaturedSeries } from "../types/api";
 
-const MOCK_2026_MATCHES: FeaturedSeries[] = [
+// Real vlr.gg catalog rows (newest first), as returned by GET /api/v1/featured-series.
+const MATCHES: FeaturedSeries[] = [
   {
-    series_id: "vlr-c9-sen-2026",
-    teams: "Cloud9 vs Sentinels",
-    team1_name: "Cloud9",
-    team2_name: "Sentinels",
-    event: "VCT Americas 2026 Stage 1",
-    event_name: "VCT Americas 2026 Stage 1",
-    date: "2026-04-12",
-    score: "13 - 11",
-    map_name: "Ascent",
-    is_cloud9: true,
+    series_id: "754737", teams: "LOUD vs Team Vitality", team1_name: "LOUD", team2_name: "Team Vitality",
+    team1_score: 3, team2_score: 1, score: "3 - 1", winner: "LOUD", event: "Valorant Champions 2026",
+    event_name: "Valorant Champions 2026", event_id: "2766", year: 2026, region: "International",
+    stage: "Champions", round: "Playoffs - Grand Final", date: "2026-10-18", is_cloud9: false,
   },
   {
-    series_id: "vlr-c9-nrg-2026",
-    teams: "Cloud9 vs NRG",
-    team1_name: "Cloud9",
-    team2_name: "NRG",
-    event: "VCT Americas 2026 Stage 1",
-    event_name: "VCT Americas 2026 Stage 1",
-    date: "2026-05-03",
-    score: "13 - 9",
-    map_name: "Haven",
-    is_cloud9: true,
+    series_id: "530911", teams: "NRG vs Cloud9", team1_name: "NRG", team2_name: "Cloud9",
+    team1_score: 2, team2_score: 1, score: "2 - 1", winner: "NRG", event: "VCT 2025: Americas Stage 2",
+    event_name: "VCT 2025: Americas Stage 2", event_id: "2501", year: 2025, region: "Americas",
+    stage: "Stage 2", round: "Playoffs - Lower Round 3", date: "2025-08-30", is_cloud9: true,
   },
   {
-    series_id: "vlr-c9-geng-bangkok2026",
-    teams: "Cloud9 vs Gen.G",
-    team1_name: "Cloud9",
-    team2_name: "Gen.G",
-    event: "VCT Masters 2026 Bangkok",
-    event_name: "VCT Masters 2026 Bangkok",
-    date: "2026-03-08",
-    score: "13 - 10",
-    map_name: "Lotus",
-    is_cloud9: true,
+    series_id: "475898", teams: "Sentinels vs Cloud9", team1_name: "Sentinels", team2_name: "Cloud9",
+    team1_score: 2, team2_score: 0, score: "2 - 0", winner: "Sentinels", event: "VCT 2025: Americas Stage 1",
+    event_name: "VCT 2025: Americas Stage 1", event_id: "2347", year: 2025, region: "Americas",
+    stage: "Stage 1", round: "Playoffs - Upper Round 1", date: "2025-04-24", is_cloud9: true,
   },
   {
-    series_id: "vlr-sen-th-champions2026",
-    teams: "Sentinels vs Team Heretics",
-    team1_name: "Sentinels",
-    team2_name: "Team Heretics",
-    event: "VCT Champions 2026 Paris",
-    event_name: "VCT Champions 2026 Paris",
-    date: "2026-09-06",
-    score: "13 - 11",
-    map_name: "Sunset",
-    is_cloud9: false,
+    series_id: "167348", teams: "KOI vs NRG", team1_name: "KOI", team2_name: "NRG",
+    team1_score: 0, team2_score: 2, score: "0 - 2", winner: "NRG", event: "Champions Tour 2023: LOCK//IN São Paulo",
+    event_name: "Champions Tour 2023: LOCK//IN São Paulo", event_id: "1188", year: 2023, region: "International",
+    stage: "LOCK//IN", round: "Bracket Stage - Alpha - Round of 16", date: "2023-02-13", is_cloud9: false,
   },
 ];
 
+function setup(overrides: Partial<React.ComponentProps<typeof GameSelectionTool>> = {}) {
+  const onSelectMatch = jest.fn();
+  const onClose = jest.fn();
+  render(
+    <GameSelectionTool
+      isOpen
+      onClose={onClose}
+      matches={MATCHES}
+      selectedSeriesId="475898"
+      onSelectMatch={onSelectMatch}
+      {...overrides}
+    />
+  );
+  const rows = () => within(screen.getByRole("dialog")).getAllByRole("listitem");
+  return { onSelectMatch, onClose, rows };
+}
+
 describe("GameSelectionTool", () => {
-  it("does not render when isOpen is false", () => {
+  it("does not render when closed", () => {
     const { container } = render(
-      <GameSelectionTool
-        isOpen={false}
-        onClose={jest.fn()}
-        matches={MOCK_2026_MATCHES}
-        selectedSeriesId="vlr-c9-sen-2026"
-        onSelectMatch={jest.fn()}
-      />
+      <GameSelectionTool isOpen={false} onClose={jest.fn()} matches={MATCHES} selectedSeriesId="" onSelectMatch={jest.fn()} />
     );
-    expect(container.firstChild).toBeNull();
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it("renders match catalog and filter controls when isOpen is true", () => {
-    render(
-      <GameSelectionTool
-        isOpen={true}
-        onClose={jest.fn()}
-        matches={MOCK_2026_MATCHES}
-        selectedSeriesId="vlr-c9-sen-2026"
-        onSelectMatch={jest.fn()}
-      />
-    );
-    expect(screen.getByText("2026 VCT Season - Match Selection")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/search by team, event, or map/i)).toBeInTheDocument();
-    expect(screen.getByText("Cloud9 Only")).toBeInTheDocument();
-    expect(screen.getByText("Showing 4 of 4 matches")).toBeInTheDocument();
+  it("lists every match with score, event and round, marking the selected one", () => {
+    const { rows } = setup();
+    expect(rows()).toHaveLength(4);
+    expect(screen.getByTestId("match-count")).toHaveTextContent("4 of 4 matches");
+    const sel = screen.getByRole("button", { current: true });
+    expect(sel).toHaveTextContent("Sentinels");
+    expect(sel).toHaveTextContent("2 : 0");
+    expect(sel).toHaveTextContent("VCT 2025: Americas Stage 1 · Playoffs - Upper Round 1");
   });
 
-  it("filters matches by team", () => {
-    render(
-      <GameSelectionTool
-        isOpen={true}
-        onClose={jest.fn()}
-        matches={MOCK_2026_MATCHES}
-        selectedSeriesId="vlr-c9-sen-2026"
-        onSelectMatch={jest.fn()}
-      />
-    );
-    fireEvent.click(screen.getByText("Cloud9 Only"));
-    expect(screen.getByText("Showing 3 of 4 matches")).toBeInTheDocument();
-    expect(screen.getByText("Cloud9 vs Sentinels")).toBeInTheDocument();
-    expect(screen.getByText("Cloud9 vs NRG")).toBeInTheDocument();
-    expect(screen.queryByText("Sentinels vs Team Heretics")).not.toBeInTheDocument();
+  it("builds season, region, event and team filters from the data", () => {
+    const { rows } = setup();
+    const season = screen.getByRole("combobox", { name: "Season" });
+    expect(within(season).getAllByRole("option").map((o) => o.textContent)).toEqual(["All seasons", "2026", "2025", "2023"]);
+    fireEvent.change(season, { target: { value: "2025" } });
+    expect(rows()).toHaveLength(2);
+    const events = within(screen.getByRole("combobox", { name: "Event" })).getAllByRole("option").map((o) => o.textContent);
+    expect(events).toEqual(["All events", "VCT 2025: Americas Stage 2", "VCT 2025: Americas Stage 1"]);
+
+    fireEvent.change(season, { target: { value: "all" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Region" }), { target: { value: "International" } });
+    expect(rows()).toHaveLength(2);
+    fireEvent.change(screen.getByRole("combobox", { name: "Region" }), { target: { value: "all" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Team" }), { target: { value: "NRG" } });
+    expect(rows()).toHaveLength(2);
   });
 
-  it("filters matches by event", () => {
-    render(
-      <GameSelectionTool
-        isOpen={true}
-        onClose={jest.fn()}
-        matches={MOCK_2026_MATCHES}
-        selectedSeriesId="vlr-c9-sen-2026"
-        onSelectMatch={jest.fn()}
-      />
-    );
-    const eventSelect = screen.getByLabelText(/filter by event/i);
-    fireEvent.change(eventSelect, { target: { value: "VCT Masters 2026 Bangkok" } });
-    expect(screen.getByText("Showing 1 of 4 matches")).toBeInTheDocument();
-    expect(screen.getByText("Cloud9 vs Gen.G")).toBeInTheDocument();
-    expect(screen.queryByText("Cloud9 vs Sentinels")).not.toBeInTheDocument();
+  it("filters to Cloud9 and by free-text search", () => {
+    const { rows } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Cloud9 only" }));
+    expect(rows()).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Cloud9 only" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search matches" }), { target: { value: "lock//in koi" } });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent("KOI");
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(rows()).toHaveLength(4);
   });
 
-  it("filters matches by date search or stage button", () => {
-    render(
-      <GameSelectionTool
-        isOpen={true}
-        onClose={jest.fn()}
-        matches={MOCK_2026_MATCHES}
-        selectedSeriesId="vlr-c9-sen-2026"
-        onSelectMatch={jest.fn()}
-      />
-    );
-    // Click March stage button
-    const marButton = screen.getByRole("button", { name: /mar/i });
-    fireEvent.click(marButton);
-    expect(screen.getByText("Cloud9 vs Gen.G")).toBeInTheDocument();
-    expect(screen.queryByText("Cloud9 vs NRG")).not.toBeInTheDocument();
+  it("selects a match", () => {
+    const { onSelectMatch } = setup();
+    fireEvent.click(within(screen.getByRole("list")).getByText("KOI"));
+    expect(onSelectMatch).toHaveBeenCalledWith("167348");
   });
 
-  it("calls onSelectMatch and onClose when match card is clicked", () => {
-    const handleSelect = jest.fn();
-    const handleClose = jest.fn();
-    render(
-      <GameSelectionTool
-        isOpen={true}
-        onClose={handleClose}
-        matches={MOCK_2026_MATCHES}
-        selectedSeriesId="vlr-c9-sen-2026"
-        onSelectMatch={handleSelect}
-      />
+  it("shows loading and error states", () => {
+    const { unmount } = render(
+      <GameSelectionTool isOpen onClose={jest.fn()} matches={[]} selectedSeriesId="" onSelectMatch={jest.fn()} isLoading />
     );
-    fireEvent.click(screen.getByText("Cloud9 vs NRG"));
-    expect(handleSelect).toHaveBeenCalledWith("vlr-c9-nrg-2026");
-    expect(handleClose).toHaveBeenCalled();
-  });
-
-  it("clears all active filters when Clear Filters is clicked", () => {
+    expect(screen.getByText(/loading matches from vlr\.gg/i)).toBeInTheDocument();
+    unmount();
     render(
-      <GameSelectionTool
-        isOpen={true}
-        onClose={jest.fn()}
-        matches={MOCK_2026_MATCHES}
-        selectedSeriesId="vlr-c9-sen-2026"
-        onSelectMatch={jest.fn()}
-      />
+      <GameSelectionTool isOpen onClose={jest.fn()} matches={[]} selectedSeriesId="" onSelectMatch={jest.fn()} error="vlr.gg unavailable" />
     );
-    // Filter by Cloud9 Only
-    fireEvent.click(screen.getByText("Cloud9 Only"));
-    expect(screen.getByText("Showing 3 of 4 matches")).toBeInTheDocument();
-
-    // Click Clear Filters
-    fireEvent.click(screen.getByRole("button", { name: /clear filters/i }));
-    expect(screen.getByText("Showing 4 of 4 matches")).toBeInTheDocument();
-    expect(screen.getByText("Sentinels vs Team Heretics")).toBeInTheDocument();
+    expect(screen.getByText("vlr.gg unavailable")).toBeInTheDocument();
   });
 });

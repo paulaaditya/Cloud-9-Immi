@@ -17,6 +17,8 @@ backend/.venv/
 # Derived scouting caches built from licensed GRID data: never commit
 .scout-cache/
 .vlr-cache/
+# Local VOD link / round-detection caches (rebuilt from vlr.gg + YouTube)
+.vod-cache/
 *.pkl
 *.npz
 !frontend/src/lib/
@@ -51,3 +53,6 @@ stl-hackathon-2026-grid-starter/
 .env
 .env.local
 .env.production
+
+# Local model weights and AirLLM shards (large, never commit)
+models/

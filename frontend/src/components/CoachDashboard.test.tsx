@@ -1,44 +1,67 @@
 import React from "react";
-import { render, screen, fireEvent, act, within } from "@testing-library/react";
+import { render, screen, fireEvent, act, within, waitFor } from "@testing-library/react";
 import CoachDashboardPage from "../app/coach/page";
+
+jest.mock("next/navigation", () => ({
+  usePathname: () => "/coach",
+  useRouter: () => ({ push: jest.fn() }),
+}));
 import { useCoachStore } from "../store/coachStore";
 import { CoachingReportResponse, FeaturedSeries } from "../types/api";
 
-const TEST_2026_SERIES: FeaturedSeries[] = [
+// Real vlr.gg catalog rows (GET /api/v1/featured-series), newest first.
+const TEST_SERIES: FeaturedSeries[] = [
   {
-    series_id: "vlr-c9-sen-2026",
+    series_id: "530911",
+    teams: "NRG vs Cloud9",
+    team1_name: "NRG",
+    team2_name: "Cloud9",
+    team1_score: 2,
+    team2_score: 1,
+    score: "2 - 1",
+    winner: "NRG",
+    event: "VCT 2025: Americas Stage 2",
+    year: 2025,
+    region: "Americas",
+    stage: "Stage 2",
+    date: "2025-08-30",
+    is_cloud9: true,
+  },
+  {
+    series_id: "475898",
     teams: "Cloud9 vs Sentinels",
-    event: "VCT Americas 2026 Stage 1",
+    team1_name: "Cloud9",
+    team2_name: "Sentinels",
+    team1_score: 2,
+    team2_score: 1,
+    score: "2 - 1",
+    event: "VCT 2025: Americas Stage 1",
+    year: 2025,
+    region: "Americas",
+    stage: "Stage 1",
+    date: "2025-04-24",
     is_cloud9: true,
   },
   {
-    series_id: "vlr-c9-nrg-2026",
-    teams: "Cloud9 vs NRG",
-    event: "VCT Americas 2026 Playoffs",
-    is_cloud9: true,
-  },
-  {
-    series_id: "vlr-c9-fnc-masters2026",
-    teams: "Cloud9 vs Fnatic",
-    event: "VCT Masters 2026 Santiago",
-    is_cloud9: true,
-  },
-  {
-    series_id: "vlr-c9-prx-champions2026",
-    teams: "Cloud9 vs Paper Rex",
-    event: "VCT Champions 2026 Paris",
-    is_cloud9: true,
-  },
-  {
-    series_id: "vlr-sen-th-champions2026",
-    teams: "Sentinels vs Team Heretics",
-    event: "VCT Champions 2026 Paris Grand Final",
+    series_id: "167348",
+    teams: "KOI vs NRG",
+    team1_name: "KOI",
+    team2_name: "NRG",
+    team1_score: 0,
+    team2_score: 2,
+    score: "0 - 2",
+    winner: "NRG",
+    event: "Champions Tour 2023: LOCK//IN São Paulo",
+    year: 2023,
+    region: "International",
+    stage: "LOCK//IN",
+    date: "2023-02-13",
     is_cloud9: false,
   },
 ];
 
-const TEST_2026_REPORT: CoachingReportResponse = {
-  series_id: "vlr-c9-sen-2026",
+const TEST_REPORT: CoachingReportResponse = {
+  series_id: "475898",
   team1_name: "Cloud9",
   team2_name: "Sentinels",
   total_games: 2,
@@ -129,6 +152,18 @@ const TEST_2026_REPORT: CoachingReportResponse = {
       fk: 7,
       fd: 2,
     },
+    zekken: {
+      player: "zekken",
+      team: "Sentinels",
+      agent: "Raze",
+      k: 18,
+      d: 17,
+      a: 3,
+      acs: 231,
+      adr: 150,
+      fk: 3,
+      fd: 4,
+    },
   },
   round_insights: Array.from({ length: 24 }, (_, i) => ({
     round_number: i + 1,
@@ -153,229 +188,229 @@ global.fetch = jest.fn((url: string | URL | Request) => {
   if (urlStr.includes("/featured-series")) {
     return Promise.resolve({
       ok: true,
-      json: () => Promise.resolve(TEST_2026_SERIES),
+      json: () => Promise.resolve(TEST_SERIES),
     });
   }
   return Promise.resolve({
     ok: true,
-    json: () => Promise.resolve(TEST_2026_REPORT),
+    json: () => Promise.resolve(TEST_REPORT),
   });
 }) as jest.Mock;
 
-describe("CoachDashboard Layout (Wireframe Specification)", () => {
+describe("Coach page layout", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     useCoachStore.setState({
-      selectedSeriesId: "vlr-c9-sen-2026",
+      selectedSeriesId: "475898",
       currentGameIndex: 0,
       selectedPlayerId: null,
-      selectedMistakeId: null,
-      isPlaying: false,
       currentRound: 1,
       totalRounds: 24,
-      selectedMistake: null,
-      selectedRoundInsight: null,
+      chatMessages: [],
+      activeReplayContext: null,
+      pinnedMoment: null,
     });
   });
 
-  it("renders the top header bar with branding, series selector, map switcher, and live telemetry", async () => {
+  it("shows brand, match button, map tabs and stats nav in the header", async () => {
     await act(async () => {
       render(<CoachDashboardPage />);
     });
-
-    // Brand title
     expect(screen.getByText("CLOUD9")).toBeInTheDocument();
-    expect(screen.getByText("ORACLE")).toBeInTheDocument();
-
-    // Series selector defaults to 2026 VCT Americas Cloud9 vs Sentinels
-    const seriesSelect = screen.getByRole("combobox", { name: /select series/i });
-    expect(seriesSelect).toBeInTheDocument();
-    expect(seriesSelect).toHaveValue("vlr-c9-sen-2026");
-
-    // Map switcher buttons
+    expect(screen.getByRole("button", { name: /change match/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /map 1: ascent/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /map 2: bind/i })).toBeInTheDocument();
-
-    // Telemetry status badge
-    expect(screen.getByText(/live telemetry/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "General Stats" })).toHaveAttribute("href", "/stats");
+    expect(await screen.findByTestId("series-score")).toHaveTextContent(/2\s*–\s*1/);
+    expect(screen.getByTestId("map-score")).toBeInTheDocument();
   });
 
-  it("opens game selection tool when match selector trigger is clicked", async () => {
+  it("drops the old series dropdown and telemetry badge", async () => {
     await act(async () => {
       render(<CoachDashboardPage />);
     });
-
-    const triggerButton = screen.getByRole("button", { name: /change match/i });
-    expect(triggerButton).toBeInTheDocument();
-
-    await act(async () => {
-      fireEvent.click(triggerButton);
-    });
-
-    expect(screen.getByText("2026 VCT Season - Match Selection")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /select series/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/live telemetry/i)).not.toBeInTheDocument();
   });
 
-  it("renders the 4 distinct layout cards matching the wireframe", async () => {
+  it("opens the match picker as a floating dialog and switches matches", async () => {
     await act(async () => {
       render(<CoachDashboardPage />);
     });
-
-    // Left Column Card 1: Round Selection
-    const roundSelectionCard = screen.getByTestId("round-selection-card");
-    expect(roundSelectionCard).toBeInTheDocument();
-    expect(roundSelectionCard).toHaveClass("c9-watercolor-card");
-    expect(screen.getByText("Round Selection")).toBeInTheDocument();
-    expect(screen.getByTestId("round-scrubber")).toBeInTheDocument();
-
-    // Left Column Card 2: Tactical Map Replay
-    const mapCard = screen.getByTestId("map-card");
-    expect(mapCard).toBeInTheDocument();
-    expect(screen.getByText("Tactical Minimap Replay")).toBeInTheDocument();
-    expect(screen.getByTestId("minimap-canvas")).toBeInTheDocument();
-
-    // Right Column Card 1: Player Error Report
-    const playerErrorCard = screen.getByTestId("player-error-report-card");
-    expect(playerErrorCard).toBeInTheDocument();
-    expect(screen.getByText("Player Error Tax Report Cards")).toBeInTheDocument();
-    expect(
-      screen.getByText(/OXY: Establish buddy-system spacing/i)
-    ).toBeInTheDocument();
-
-    // Right Column Card 2: Training Drills
-    const trainingDrillsCard = screen.getByTestId("training-drills-card");
-    expect(trainingDrillsCard).toBeInTheDocument();
-    expect(screen.getByText("Prescribed Tactical Training Drills")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /change match/i }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(within(dialog).getByRole("list")).getByText("KOI"));
+    expect(useCoachStore.getState().selectedSeriesId).toBe("167348");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("coordinates round selection between RoundSelection card and MinimapReplay card", async () => {
+  it("opens the newest Cloud9 match from the vlr.gg list when nothing is selected", async () => {
+    useCoachStore.setState({ selectedSeriesId: "" });
     await act(async () => {
       render(<CoachDashboardPage />);
     });
-
-    // Initially Round 1
-    expect(screen.getByTestId("current-round-display")).toHaveTextContent("Round 1 / 24");
-
-    // Click R3 pill in RoundSelection
-    const r3Pills = screen.getAllByRole("button", { name: /r3/i });
-    await act(async () => {
-      fireEvent.click(r3Pills[0]);
-    });
-
-    // Both round display and map telemetry update
-    expect(screen.getByTestId("current-round-display")).toHaveTextContent("Round 3 / 24");
-    expect(screen.getByText("Round 3 Telemetry")).toBeInTheDocument();
+    await waitFor(() => expect(useCoachStore.getState().selectedSeriesId).toBe("530911"));
   });
 
-  it("coordinates player selection filter between PlayerReportCards and MinimapReplay", async () => {
+  it("defaults to the 2D replay tab", async () => {
     await act(async () => {
       render(<CoachDashboardPage />);
     });
-
-    // Click OXY card in Player Report Cards
-    const oxyCard = screen.getByTestId("player-card-OXY");
-    await act(async () => {
-      fireEvent.click(oxyCard);
-    });
-
-    // Minimap focus badge should appear for OXY
-    expect(screen.getByText("Focus: OXY")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Replay", selected: true })).toBeInTheDocument();
   });
 
-  it("renders SLMCoachPanel and updates with round changes", async () => {
+  it("shows the full-match scoreboard for both teams on the Player Stats tab", async () => {
     await act(async () => {
       render(<CoachDashboardPage />);
     });
-
-    expect(screen.getByTestId("slm-coach-panel-container")).toBeInTheDocument();
-    expect(screen.getByText(/AI Assistant Coach: Round 1/i)).toBeInTheDocument();
-
-    // Change to Round 3
-    const r3Pills = screen.getAllByRole("button", { name: /r3/i });
-    await act(async () => {
-      fireEvent.click(r3Pills[0]);
-    });
-
-    expect(screen.getByText(/AI Assistant Coach: Round 3/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Stats" }));
+    expect(screen.getByRole("region", { name: "Cloud9 scoreboard" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Sentinels scoreboard" })).toBeInTheDocument();
+    expect(screen.getByText("OXY")).toBeInTheDocument();
+    expect(screen.getByText("zekken")).toBeInTheDocument();
   });
 
-  it("renders individual player stats badges in PlayerReportCards", async () => {
+  it("has no AI Analysis tab and no rule-based mistake, report or drill panels", async () => {
     await act(async () => {
       render(<CoachDashboardPage />);
     });
-
-    const reportCard = screen.getByTestId("player-error-report-card");
-    expect(within(reportCard).getByText(/284 ACS/i)).toBeInTheDocument();
-    expect(within(reportCard).getByText(/7 FK \/ 2 FD/i)).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "AI Analysis" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/all match mistakes/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("player-error-report-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("training-drills-card")).not.toBeInTheDocument();
   });
 
-  it("allows switching matches across VCT Americas 2026, VCT Masters 2026, and VCT Champions 2026", async () => {
+  it("renders the AI coach sidebar with ready prompts and a chat box", async () => {
     await act(async () => {
       render(<CoachDashboardPage />);
     });
-
-    const seriesSelect = screen.getByRole("combobox", { name: /select series/i });
-    expect(seriesSelect).toHaveValue("vlr-c9-sen-2026");
-
-    // Switch to VCT Americas 2026 Playoffs (Cloud9 vs NRG)
-    await act(async () => {
-      fireEvent.change(seriesSelect, { target: { value: "vlr-c9-nrg-2026" } });
-    });
-    expect(useCoachStore.getState().selectedSeriesId).toBe("vlr-c9-nrg-2026");
-    expect(global.fetch).toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/vlr/match/vlr-c9-nrg-2026/coaching-report"),
-      expect.any(Object)
-    );
-
-    // Switch to VCT Masters 2026 Santiago (Cloud9 vs Fnatic)
-    await act(async () => {
-      fireEvent.change(seriesSelect, { target: { value: "vlr-c9-fnc-masters2026" } });
-    });
-    expect(useCoachStore.getState().selectedSeriesId).toBe("vlr-c9-fnc-masters2026");
-    expect(global.fetch).toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/vlr/match/vlr-c9-fnc-masters2026/coaching-report"),
-      expect.any(Object)
-    );
-
-    // Switch to VCT Champions 2026 Paris (Cloud9 vs Paper Rex)
-    await act(async () => {
-      fireEvent.change(seriesSelect, { target: { value: "vlr-c9-prx-champions2026" } });
-    });
-    expect(useCoachStore.getState().selectedSeriesId).toBe("vlr-c9-prx-champions2026");
-    expect(global.fetch).toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/vlr/match/vlr-c9-prx-champions2026/coaching-report"),
-      expect.any(Object)
-    );
-
-    // Switch to VCT Champions 2026 Paris Grand Final (Sentinels vs Team Heretics)
-    await act(async () => {
-      fireEvent.change(seriesSelect, { target: { value: "vlr-sen-th-champions2026" } });
-    });
-    expect(useCoachStore.getState().selectedSeriesId).toBe("vlr-sen-th-champions2026");
-    expect(global.fetch).toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/vlr/match/vlr-sen-th-champions2026/coaching-report"),
-      expect.any(Object)
-    );
+    const sidebar = screen.getByRole("complementary", { name: /ai coach/i });
+    expect(within(sidebar).getByRole("button", { name: "Summarize this match" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("textbox", { name: /ask the coach/i })).toBeInTheDocument();
   });
 
-  it("renders all map tabs and switches active map data when Map 2 is clicked", async () => {
+  it("switches the active map from the header tabs", async () => {
     await act(async () => {
       render(<CoachDashboardPage />);
     });
-
-    const map1Btn = screen.getByRole("button", { name: /map 1: ascent/i });
-    const map2Btn = screen.getByRole("button", { name: /map 2: bind/i });
-    expect(map1Btn).toBeInTheDocument();
-    expect(map2Btn).toBeInTheDocument();
-
     await act(async () => {
-      fireEvent.click(map2Btn);
+      fireEvent.click(screen.getByRole("button", { name: /map 2: bind/i }));
     });
-
     expect(useCoachStore.getState().currentGameIndex).toBe(1);
-    expect(useCoachStore.getState().currentRound).toBe(1);
-    expect(global.fetch).toHaveBeenCalledWith(
-      expect.stringContaining("game_id=2"),
-      expect.any(Object)
-    );
+  });
+
+  it("renders VlrReplayViewer on 2D Replay tab when vlr replay returns matched telemetry", async () => {
+    const origFetch = global.fetch;
+    global.fetch = jest.fn((url: string | URL | Request) => {
+      const urlStr = url.toString();
+      if (urlStr.includes("/featured-series")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(TEST_SERIES) });
+      }
+      if (urlStr.includes("/api/v1/vlr/match/") && urlStr.includes("/replay")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              matched: true,
+              matched_by: "vlr_round_tracker",
+              event: "VCT Americas - Stage 1 2025",
+              date: "2025-04-25T00:00:00Z",
+              teams_label: "Cloud9 vs Sentinels",
+              series_id: "2775984",
+              game_id: "g1",
+              map: "ascent",
+              bounds: { min: { x: -5000, y: -11000 }, max: { x: 8000, y: 2000 } },
+              teams: { T1: "Cloud9", T2: "Sentinels" },
+              rounds: [
+                {
+                  n: 1,
+                  sides: { T1: "attacker", T2: "defender" },
+                  winner: "T1",
+                  end: { type: "elimination", inferred: true },
+                  duration: 40,
+                  plant: null,
+                  players: [
+                    { id: "p1", name: "OXY", tid: "T1", side: "attacker", agent: "jett", loadout: 3900, money: 100, armor: 50, weapons: ["vandal"], op: false },
+                  ],
+                  kills: [],
+                  casts: [],
+                  frames: [{ t: 0, p: { p1: [500, -1000] } }],
+                  shots: [],
+                  aims: [],
+                  hp_events: [],
+                  spike: [],
+                },
+              ],
+              scoreboard: {
+                provider: "vlr",
+                url: "https://www.vlr.gg/475898/?game=213490",
+                score: { Sentinels: 13, Cloud9: 9 },
+                series: { Sentinels: 2, Cloud9: 0 },
+                player_stats: {},
+              },
+            }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(TEST_REPORT) });
+    }) as jest.Mock;
+
+    try {
+      await act(async () => {
+        render(<CoachDashboardPage />);
+      });
+
+      // The real vlr.gg result replaces the match list's demo "2 - 1" and the demo map score.
+      expect(await screen.findByTestId("series-score")).toHaveTextContent(/Cloud9\s*0\s*–\s*2\s*Sentinels/);
+      expect(screen.getByTestId("map-score")).toHaveTextContent(/9\s*:\s*13/);
+      expect(screen.getByTestId("vlr-replay-canvas")).toBeInTheDocument();
+      expect(screen.getByText(/VCT Americas - Stage 1 2025/i)).toBeInTheDocument();
+      expect(screen.getByTestId("vlr-replay-container")).toHaveClass("overflow-hidden");
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  it("never flashes old MinimapReplay or RoundSelection while match-replay is pending or unmatched", async () => {
+    const origFetch = global.fetch;
+    let resolveReplay!: (value: Response) => void;
+    const pendingReplay = new Promise<Response>((res) => {
+      resolveReplay = res;
+    });
+
+    global.fetch = jest.fn((url: string | URL | Request) => {
+      const urlStr = url.toString();
+      if (urlStr.includes("/featured-series")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(TEST_SERIES) } as Response);
+      }
+      if (urlStr.includes("/api/v1/vlr/match/") && urlStr.includes("/replay")) {
+        return pendingReplay;
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(TEST_REPORT) } as Response);
+    }) as jest.Mock;
+
+    try {
+      await act(async () => {
+        render(<CoachDashboardPage />);
+      });
+
+      // While match-replay is still pending, old minimap/watercolor UI must never flash
+      expect(screen.queryByTestId("map-card")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("round-selection-card")).not.toBeInTheDocument();
+      expect(screen.queryByText(/No exact GRID telemetry match/i)).not.toBeInTheDocument();
+      expect(screen.getByTestId("vlr-replay-loading")).toBeInTheDocument();
+
+      await act(async () => {
+        resolveReplay({
+          ok: true,
+          json: () => Promise.resolve({ matched: false, reason: "not_found" }),
+        } as Response);
+      });
+
+      expect(screen.queryByTestId("map-card")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("round-selection-card")).not.toBeInTheDocument();
+      expect(screen.getByTestId("vlr-replay-empty")).toBeInTheDocument();
+    } finally {
+      global.fetch = origFetch;
+    }
   });
 });

@@ -1,0 +1,17 @@
+{
+ "https://www.vlr.gg/vct-2023": "p00.html.gz",
+ "https://www.vlr.gg/vct-2024": "p01.html.gz",
+ "https://www.vlr.gg/vct-2025": "p02.html.gz",
+ "https://www.vlr.gg/vct-2026": "p03.html.gz",
+ "https://www.vlr.gg/event/matches/1188/?series_id=all&group=all": "p04.html.gz",
+ "https://www.vlr.gg/event/matches/2347/?series_id=all&group=all": "p05.html.gz",
+ "https://www.vlr.gg/475898": "p06.html.gz",
+ "https://www.vlr.gg/475898/?tab=logs": "p07.html.gz",
+ "https://www.vlr.gg/167348": "p08.html.gz",
+ "https://www.vlr.gg/167348/?tab=logs": "p09.html.gz",
+ "https://www.vlr.gg/event/stats/2283": "p10.html.gz",
+ "https://www.vlr.gg/event/agents/2283": "p11.html.gz",
+ "https://www.vlr.gg/475898/?game=213490&tab=logs": "p12.html.gz",
+ "https://www.vlr.gg/475898/?game=213491&tab=logs": "p13.html.gz",
+ "https://www.vlr.gg/475898/?game=213492&tab=logs": "p14.html.gz"
+}

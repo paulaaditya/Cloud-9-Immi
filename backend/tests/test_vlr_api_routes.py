@@ -3,7 +3,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from src.data.vlr_client import MatchNotFound
 from src.main import app
+from src.vlr.site import VlrSiteError
 from src.models.vlr_models import (
     VLRMapDetail,
     VLRMatchDetailsData,
@@ -93,23 +95,6 @@ def _build_sample_details(match_id: str = "999") -> VLRMatchDetailsResponse:
     )
 
 
-@patch("src.data.vlr_client.VLRClient.get_matches_catalog", new_callable=AsyncMock)
-def test_get_vlr_matches_catalog(mock_catalog):
-    mock_catalog.return_value = {
-        "status": "success",
-        "data": [
-            {"match_id": "999", "team1": "Cloud9", "team2": "100 Thieves"}
-        ],
-    }
-
-    resp = client.get("/api/v1/vlr/matches?category=results")
-    assert resp.status_code == 200
-    json_data = resp.json()
-    assert json_data["status"] == "success"
-    assert len(json_data["data"]) == 1
-    assert json_data["data"][0]["match_id"] == "999"
-    mock_catalog.assert_awaited_once_with("results")
-
 
 @patch("src.data.vlr_client.VLRClient.get_match_details", new_callable=AsyncMock)
 @patch("src.data.vlr_client.VLRClient.get_match_logs", new_callable=AsyncMock)
@@ -163,9 +148,7 @@ def test_get_llm_health():
 @patch("src.data.vlr_client.VLRClient.get_match_details", new_callable=AsyncMock)
 @patch("src.data.vlr_client.VLRClient.get_match_logs", new_callable=AsyncMock)
 def test_vlr_match_not_found_error_404(mock_logs, mock_details):
-    request = httpx.Request("GET", "https://vlrggapi.vercel.app/v2/match/notfound/logs")
-    response = httpx.Response(404, request=request)
-    mock_logs.side_effect = httpx.HTTPStatusError("Not found", request=request, response=response)
+    mock_details.side_effect = MatchNotFound("vlr.gg match notfound not found")
 
     resp = client.get("/api/v1/vlr/match/notfound/coaching-report")
     assert resp.status_code == 404
@@ -175,11 +158,11 @@ def test_vlr_match_not_found_error_404(mock_logs, mock_details):
 @patch("src.data.vlr_client.VLRClient.get_match_details", new_callable=AsyncMock)
 @patch("src.data.vlr_client.VLRClient.get_match_logs", new_callable=AsyncMock)
 def test_vlr_upstream_failure_error_502(mock_logs, mock_details):
-    mock_logs.side_effect = httpx.ConnectError("Connection timed out")
+    mock_details.side_effect = VlrSiteError("https://www.vlr.gg/502: Connection timed out")
 
-    resp = client.get("/api/v1/vlr/match/fail502/coaching-report")
+    resp = client.get("/api/v1/vlr/match/502/coaching-report")
     assert resp.status_code == 502
-    assert "failed to fetch" in resp.json()["detail"].lower()
+    assert "vlr.gg unavailable" in resp.json()["detail"].lower()
 
 
 @patch("src.data.vlr_client.VLRClient.get_match_details", new_callable=AsyncMock)
@@ -193,10 +176,3 @@ def test_vlr_round_not_found_error_404(mock_logs, mock_details):
     assert "round 99 not found" in resp.json()["detail"].lower()
 
 
-@patch("src.data.vlr_client.VLRClient.get_matches_catalog", new_callable=AsyncMock)
-def test_vlr_matches_catalog_upstream_error_502(mock_catalog):
-    mock_catalog.side_effect = httpx.ConnectError("VLR API is unreachable")
-
-    resp = client.get("/api/v1/vlr/matches")
-    assert resp.status_code == 502
-    assert "failed to fetch" in resp.json()["detail"].lower()

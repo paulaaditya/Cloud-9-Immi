@@ -9,3 +9,8 @@ pytest==8.3.4
 pytest-asyncio==0.25.0
 httpx==0.28.1
 respx>=0.22.0
+
+# VOD "Detect Rounds" (HUD timer OCR via TrOCR); torch/transformers/av/yt-dlp are installed separately
+Pillow>=13.0.0
+protobuf>=7.36.2
+sentencepiece>=0.2.3
