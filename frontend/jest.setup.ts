@@ -2,7 +2,8 @@ import "@testing-library/jest-dom";
 
 // Mock HTMLCanvasElement.prototype.getContext for jsdom
 if (typeof HTMLCanvasElement !== "undefined") {
-  HTMLCanvasElement.prototype.getContext = jest.fn(() => {
+  HTMLCanvasElement.prototype.getContext = jest.fn((contextId: string) => {
+    if (contextId !== "2d") return null;
     return {
       clearRect: jest.fn(),
       fillRect: jest.fn(),
@@ -64,15 +65,15 @@ if (typeof globalThis.IntersectionObserver === "undefined") {
 if (typeof window !== "undefined" && typeof window.matchMedia === "undefined") {
   Object.defineProperty(window, "matchMedia", {
     writable: true,
-    value: jest.fn((query: string): MediaQueryList => ({
+    value: (query: string): MediaQueryList => ({
       matches: false,
       media: query,
       onchange: null,
-      addListener: jest.fn(),
-      removeListener: jest.fn(),
-      addEventListener: jest.fn(),
-      removeEventListener: jest.fn(),
-      dispatchEvent: jest.fn(() => false),
-    })),
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
   });
 }

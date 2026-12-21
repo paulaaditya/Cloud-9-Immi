@@ -17,6 +17,10 @@ module.exports = async () => {
   const nextConfig = await createJestConfig(customJestConfig)();
   return {
     ...nextConfig,
+    transformIgnorePatterns: [
+      "/node_modules/(?!(@ui-sdk)/)",
+      "^.+\\.module\\.(css|sass|scss)$",
+    ],
     moduleNameMapper: {
       ...nextConfig.moduleNameMapper,
       "^@/(.*)$": "<rootDir>/src/$1",

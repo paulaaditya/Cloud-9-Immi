@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { MatchCatalogProvider } from "../components/MatchCatalogProvider";
 
 export const metadata: Metadata = {
   title: "C9 Oracle | Tactical Coaching & xRW Telemetry HUD",
@@ -14,7 +15,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="bg-slate-50 text-slate-900 antialiased selection:bg-cyan-500 selection:text-white">
-        {children}
+        <MatchCatalogProvider>{children}</MatchCatalogProvider>
       </body>
     </html>
   );

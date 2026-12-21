@@ -220,7 +220,7 @@ describe("Coach page layout", () => {
     expect(screen.getByRole("button", { name: /change match/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /map 1: ascent/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /map 2: bind/i })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "General Stats" })).toHaveAttribute("href", "/stats");
+    expect(screen.getByRole("radio", { name: "Stats" })).toBeInTheDocument();
     expect(await screen.findByTestId("series-score")).toHaveTextContent(/2\s*–\s*1/);
     expect(screen.getByTestId("map-score")).toBeInTheDocument();
   });
