@@ -2,6 +2,7 @@ import {
   CoachingReportResponse,
   FeaturedSeries,
   SeasonStats,
+  VctEvent,
 } from "../types/api";
 import type { MatchReplayResponse, RoundTimestamp } from "../types/replay";
 
@@ -53,6 +54,14 @@ export async function fetchSeasonStats(eventId?: string): Promise<SeasonStats> {
   const res = await fetch(`${API_BASE_URL}/api/v1/stats/overview${qs}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch season stats: ${res.status} ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchEvents(): Promise<VctEvent[]> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/events`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch events: ${res.status} ${res.statusText}`);
   }
   return res.json();
 }

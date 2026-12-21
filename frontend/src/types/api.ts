@@ -198,12 +198,14 @@ export interface SeasonAgentStat {
 
 export interface VctEvent {
   event_id: string;
+  slug?: string;
   name: string;
   year: number;
   region: string;
   stage: string;
   status: string;
   dates?: string;
+  logo_url?: string | null;
 }
 
 /** One event's stats, straight from vlr.gg's event stats + agents pages. */

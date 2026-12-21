@@ -1,4 +1,4 @@
-import { fetchFeaturedSeries, fetchCoachingReport } from "./api";
+import { fetchFeaturedSeries, fetchCoachingReport, fetchEvents } from "./api";
 
 describe("API Service Client", () => {
   beforeEach(() => {
@@ -56,5 +56,32 @@ describe("API Service Client", () => {
     await expect(fetchCoachingReport("475898", 1)).rejects.toThrow(
       "Failed to fetch coaching report: 502 Bad Gateway"
     );
+  });
+
+  it("fetchEvents fetches GET /api/v1/events", async () => {
+    const payload = [
+      {
+        event_id: "2283",
+        name: "Valorant Champions 2025",
+        year: 2025,
+        region: "International",
+        stage: "Champions",
+        status: "completed",
+        logo_url: "https://owcdn.net/img/63067806d167d.png",
+      },
+    ];
+    global.fetch = jest.fn(() =>
+      Promise.resolve({ ok: true, json: () => Promise.resolve(payload) } as Response)
+    ) as jest.Mock;
+    const res = await fetchEvents();
+    expect(global.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/api\/v1\/events$/));
+    expect(res).toEqual(payload);
+  });
+
+  it("fetchEvents throws when response is not ok", async () => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve({ ok: false, status: 502, statusText: "Bad Gateway" } as Response)
+    ) as jest.Mock;
+    await expect(fetchEvents()).rejects.toThrow(/failed to fetch events: 502 bad gateway/i);
   });
 });
