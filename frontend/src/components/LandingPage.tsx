@@ -86,6 +86,13 @@ interface ScreenshotFrameProps {
 
 function ScreenshotFrame({ section }: ScreenshotFrameProps) {
   const [failed, setFailed] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth === 0) {
+      setFailed(true);
+    }
+  }, []);
 
   const handleError = useCallback(() => {
     setFailed(true);
@@ -127,6 +134,7 @@ function ScreenshotFrame({ section }: ScreenshotFrameProps) {
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img
+            ref={imgRef}
             src={section.screenshotSrc}
             alt={section.screenshotAlt}
             onError={handleError}
@@ -165,7 +173,7 @@ function LandingPageInner() {
         opacity: 0,
         duration: 0.6,
         ease: "power3.out",
-        clearProps: "transform",
+        clearProps: "transform,opacity",
       });
 
       const cards = gsap.utils.toArray<HTMLElement>("[data-showcase-card]");
@@ -175,7 +183,7 @@ function LandingPageInner() {
           opacity: 0,
           duration: 0.6,
           ease: "power3.out",
-          clearProps: "transform",
+          clearProps: "transform,opacity",
           scrollTrigger: {
             trigger: card,
             start: "top 85%",
@@ -235,13 +243,13 @@ function LandingPageInner() {
               </GlassButton>
               <GlassButton
                 asChild
-                className="border-sky-300/90 bg-white/80 text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:border-sky-300/90 dark:[&&]:text-[#006296]"
+                className="border-sky-300/90 bg-white/80 text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296]"
               >
                 <Link href="/events">Explore Events</Link>
               </GlassButton>
               <GlassButton
                 asChild
-                className="border-sky-300/90 bg-white/80 text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:border-sky-300/90 dark:[&&]:text-[#006296]"
+                className="border-sky-300/90 bg-white/80 text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296]"
               >
                 <Link href="/coach">Open Workspace</Link>
               </GlassButton>

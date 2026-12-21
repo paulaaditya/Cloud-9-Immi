@@ -74,4 +74,53 @@ describe("LandingPage", () => {
     expect(screen.getByTestId("screenshot-fallback-what-it-is")).toBeInTheDocument();
     expect(screen.getByText(/\/screenshots\/app-overview\.png/i)).toBeInTheDocument();
   });
+
+  it("switches to dark HUD fallback if an image already failed before hydration", () => {
+    const completeDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "complete"
+    );
+    const naturalWidthDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "naturalWidth"
+    );
+
+    Object.defineProperty(HTMLImageElement.prototype, "complete", {
+      configurable: true,
+      get() {
+        return (this as HTMLImageElement).getAttribute("src") === "/screenshots/ai-helper.png";
+      },
+    });
+    Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", {
+      configurable: true,
+      get() {
+        return 0;
+      },
+    });
+
+    try {
+      render(
+        <MatchCatalogProvider>
+          <LandingPage />
+        </MatchCatalogProvider>
+      );
+
+      expect(screen.queryByAltText(/wingman ai coach assistant/i)).not.toBeInTheDocument();
+      expect(screen.getByTestId("screenshot-fallback-ai-helper")).toBeInTheDocument();
+      expect(screen.getByText(/\/screenshots\/ai-helper\.png/i)).toBeInTheDocument();
+      // Other images whose complete is false stay rendered
+      expect(screen.getByAltText(/cloud9 oracle tactical workspace/i)).toBeInTheDocument();
+    } finally {
+      if (completeDescriptor) {
+        Object.defineProperty(HTMLImageElement.prototype, "complete", completeDescriptor);
+      } else {
+        delete (HTMLImageElement.prototype as { complete?: boolean }).complete;
+      }
+      if (naturalWidthDescriptor) {
+        Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", naturalWidthDescriptor);
+      } else {
+        delete (HTMLImageElement.prototype as { naturalWidth?: number }).naturalWidth;
+      }
+    }
+  });
 });
