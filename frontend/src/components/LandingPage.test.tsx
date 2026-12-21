@@ -57,8 +57,18 @@ describe("LandingPage", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /browse matches/i }));
     expect(screen.getByRole("dialog", { name: /vct matches/i })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /explore events/i })).toHaveAttribute("href", "/events");
-    expect(screen.getByRole("link", { name: /open workspace/i })).toHaveAttribute("href", "/coach");
+    const eventsLink = screen.getByRole("link", { name: /explore events/i });
+    const coachLink = screen.getByRole("link", { name: /open workspace/i });
+    expect(eventsLink).toHaveAttribute("href", "/events");
+    expect(coachLink).toHaveAttribute("href", "/coach");
+    for (const link of [eventsLink, coachLink]) {
+      expect(link).toHaveClass(
+        "[&&]:hover:bg-sky-50",
+        "[&&]:hover:border-[#008cd4]",
+        "dark:[&&]:hover:bg-sky-50",
+        "dark:[&&]:hover:border-[#008cd4]"
+      );
+    }
   });
 
   it("renders a clean dark HUD fallback frame if a screenshot fails to load", () => {
@@ -127,6 +137,7 @@ describe("LandingPage", () => {
 
   it("skips GSAP animations and uses auto scroll on Back to top when prefers-reduced-motion is enabled", () => {
     const originalMatchMedia = window.matchMedia;
+    const originalScrollTo = window.scrollTo;
     window.scrollTo = jest.fn();
     window.matchMedia = jest.fn().mockImplementation((query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)",
@@ -157,6 +168,7 @@ describe("LandingPage", () => {
       fromSpy.mockRestore();
       contextSpy.mockRestore();
       window.matchMedia = originalMatchMedia;
+      window.scrollTo = originalScrollTo;
     }
   });
 });

@@ -58,7 +58,10 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
     closePicker();
     if (pathname === "/") {
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+      const behavior: ScrollBehavior = reduced ? "auto" : "smooth";
+      window.scrollTo({ top: 0, behavior });
+      document.documentElement?.scrollTo?.({ top: 0, behavior });
+      document.body?.scrollTo?.({ top: 0, behavior });
     } else {
       router.push("/");
     }
@@ -145,7 +148,7 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
         </span>
       </button>
 
-      <nav aria-label="Primary navigation" onClick={handleNavClick} className="min-w-0 overflow-x-auto">
+      <nav aria-label="Primary navigation" onClickCapture={handleNavClick} className="min-w-0 overflow-x-auto">
         <GlassTabs<NavTab>
           aria-label="Site navigation"
           size="sm"

@@ -250,13 +250,13 @@ function LandingPageInner() {
               </GlassButton>
               <GlassButton
                 asChild
-                className="[&&]:bg-white/80 [&&]:border-sky-300/90 [&&]:text-[#006296] data-[glass-tone=light]:text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296]"
+                className="[&&]:bg-white/80 [&&]:border-sky-300/90 [&&]:text-[#006296] data-[glass-tone=light]:text-[#006296] [&&]:hover:bg-sky-50 [&&]:hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296] dark:[&&]:hover:bg-sky-50 dark:[&&]:hover:border-[#008cd4]"
               >
                 <Link href="/events">Explore Events</Link>
               </GlassButton>
               <GlassButton
                 asChild
-                className="[&&]:bg-white/80 [&&]:border-sky-300/90 [&&]:text-[#006296] data-[glass-tone=light]:text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296]"
+                className="[&&]:bg-white/80 [&&]:border-sky-300/90 [&&]:text-[#006296] data-[glass-tone=light]:text-[#006296] [&&]:hover:bg-sky-50 [&&]:hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296] dark:[&&]:hover:bg-sky-50 dark:[&&]:hover:border-[#008cd4]"
               >
                 <Link href="/coach">Open Workspace</Link>
               </GlassButton>

@@ -33,13 +33,37 @@ const MOCK_SERIES: FeaturedSeries[] = [
 ];
 
 describe("SiteHeader", () => {
+  let originalScrollTo: typeof window.scrollTo;
+  let originalDocScrollTo: typeof Element.prototype.scrollTo | undefined;
+  let originalBodyScrollTo: typeof Element.prototype.scrollTo | undefined;
+
   beforeEach(() => {
     jest.clearAllMocks();
     pathnameMock = "/";
+    originalScrollTo = window.scrollTo;
+    originalDocScrollTo = Object.getOwnPropertyDescriptor(document.documentElement, "scrollTo")
+      ?.value as typeof Element.prototype.scrollTo | undefined;
+    originalBodyScrollTo = Object.getOwnPropertyDescriptor(document.body, "scrollTo")?.value as
+      | typeof Element.prototype.scrollTo
+      | undefined;
     useCoachStore.setState({ selectedSeriesId: "530911", currentGameIndex: 0 });
     global.fetch = jest.fn(() =>
       Promise.resolve({ ok: true, json: () => Promise.resolve([]) } as Response)
     ) as jest.Mock;
+  });
+
+  afterEach(() => {
+    window.scrollTo = originalScrollTo;
+    if (originalDocScrollTo !== undefined) {
+      document.documentElement.scrollTo = originalDocScrollTo;
+    } else {
+      delete (document.documentElement as { scrollTo?: unknown }).scrollTo;
+    }
+    if (originalBodyScrollTo !== undefined) {
+      document.body.scrollTo = originalBodyScrollTo;
+    } else {
+      delete (document.body as { scrollTo?: unknown }).scrollTo;
+    }
   });
 
   it("renders frosted header with Home, Matches, Events, and Stats navigation tabs", () => {
@@ -56,14 +80,22 @@ describe("SiteHeader", () => {
   });
 
   it("scrolls to top when Home is clicked on the landing page and routes home from subpages", () => {
-    window.scrollTo = jest.fn();
+    const windowScrollTo = jest.fn();
+    const docScrollTo = jest.fn();
+    const bodyScrollTo = jest.fn();
+    window.scrollTo = windowScrollTo;
+    document.documentElement.scrollTo = docScrollTo;
+    document.body.scrollTo = bodyScrollTo;
+
     const { rerender } = render(
       <MatchCatalogProvider>
         <SiteHeader />
       </MatchCatalogProvider>
     );
     fireEvent.click(screen.getByRole("radio", { name: "Home" }));
-    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(windowScrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(docScrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(bodyScrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
 
     pathnameMock = "/stats";
     rerender(
@@ -75,8 +107,37 @@ describe("SiteHeader", () => {
     expect(pushMock).toHaveBeenCalledWith("/");
   });
 
+  it("scrolls to top via capture listener even if an inner click handler stops propagation", () => {
+    const windowScrollTo = jest.fn();
+    const docScrollTo = jest.fn();
+    const bodyScrollTo = jest.fn();
+    window.scrollTo = windowScrollTo;
+    document.documentElement.scrollTo = docScrollTo;
+    document.body.scrollTo = bodyScrollTo;
+
+    render(
+      <MatchCatalogProvider>
+        <SiteHeader />
+      </MatchCatalogProvider>
+    );
+
+    const homeRadio = screen.getByRole("radio", { name: "Home" });
+    const innerLabel = homeRadio.querySelector("span:last-child") ?? homeRadio;
+    innerLabel.addEventListener("click", (e) => e.stopPropagation());
+
+    fireEvent.click(innerLabel);
+    expect(windowScrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(docScrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(bodyScrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+  });
+
   it("uses auto scroll behavior when Home is clicked with prefers-reduced-motion enabled", () => {
-    window.scrollTo = jest.fn();
+    const windowScrollTo = jest.fn();
+    const docScrollTo = jest.fn();
+    const bodyScrollTo = jest.fn();
+    window.scrollTo = windowScrollTo;
+    document.documentElement.scrollTo = docScrollTo;
+    document.body.scrollTo = bodyScrollTo;
     const originalMatchMedia = window.matchMedia;
     window.matchMedia = jest.fn().mockImplementation((query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)",
@@ -95,7 +156,9 @@ describe("SiteHeader", () => {
         </MatchCatalogProvider>
       );
       fireEvent.click(screen.getByRole("radio", { name: "Home" }));
-      expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+      expect(windowScrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+      expect(docScrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+      expect(bodyScrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
     } finally {
       window.matchMedia = originalMatchMedia;
     }
