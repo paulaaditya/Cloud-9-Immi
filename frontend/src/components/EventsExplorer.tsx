@@ -58,16 +58,14 @@ function TournamentLogo({ name, logoUrl, sizeClass = "h-12 w-12" }: TournamentLo
     setFailed(false);
   }, [logoUrl]);
 
-  const showImage = Boolean(logoUrl) && !failed;
-
   return (
     <div
       className={`${sizeClass} shrink-0 rounded-xl bg-slate-900 border border-sky-400/40 shadow-sm flex items-center justify-center p-1.5 overflow-hidden`}
     >
-      {showImage ? (
+      {logoUrl && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={logoUrl as string}
+          src={logoUrl}
           alt={`${name} logo`}
           onError={() => setFailed(true)}
           className="h-full w-full object-contain"
@@ -107,6 +105,8 @@ function EventsExplorerInner() {
 
   useEffect(() => {
     setSelectedEventId(urlEventId);
+    setC9Only(false);
+    setMatchQuery("");
   }, [urlEventId]);
 
   useEffect(() => {
@@ -159,7 +159,10 @@ function EventsExplorerInner() {
     for (const ev of events) {
       let count = 0;
       for (const m of series) {
-        if (m.event_id === ev.event_id || eventName(m) === ev.name) {
+        if (
+          (Boolean(ev.event_id) && m.event_id === ev.event_id) ||
+          (Boolean(ev.name) && eventName(m) === ev.name)
+        ) {
           count += 1;
         }
       }
@@ -190,7 +193,9 @@ function EventsExplorerInner() {
     if (!selectedEvent) return [];
     const words = matchQuery.toLowerCase().split(/\s+/).filter(Boolean);
     return series.filter((m) => {
-      const belongs = m.event_id === selectedEvent.event_id || eventName(m) === selectedEvent.name;
+      const belongs =
+        (Boolean(selectedEvent.event_id) && m.event_id === selectedEvent.event_id) ||
+        (Boolean(selectedEvent.name) && eventName(m) === selectedEvent.name);
       if (!belongs) return false;
       if (c9Only && !(m.is_cloud9 || m.is_c9_match)) return false;
       if (words.length > 0) {
@@ -539,9 +544,9 @@ function EventsExplorerInner() {
                             </span>
                           )}
                           <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold capitalize ${statusPillClasses(ev.status)}`}
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusPillClasses(ev.status)}`}
                           >
-                            {ev.status}
+                            {formatStatusLabel(ev.status)}
                           </span>
                         </div>
                         <span className="text-[11px] font-bold tabular-nums text-[#008cd4]">

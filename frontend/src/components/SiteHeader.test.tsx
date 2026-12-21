@@ -75,6 +75,32 @@ describe("SiteHeader", () => {
     expect(pushMock).toHaveBeenCalledWith("/");
   });
 
+  it("uses auto scroll behavior when Home is clicked with prefers-reduced-motion enabled", () => {
+    window.scrollTo = jest.fn();
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    try {
+      render(
+        <MatchCatalogProvider>
+          <SiteHeader />
+        </MatchCatalogProvider>
+      );
+      fireEvent.click(screen.getByRole("radio", { name: "Home" }));
+      expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
   it("opens GameSelectionTool when Matches is clicked and routes to /events and /stats", () => {
     render(
       <MatchCatalogProvider>

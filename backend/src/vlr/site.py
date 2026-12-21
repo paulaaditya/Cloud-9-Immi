@@ -150,7 +150,7 @@ def classify_event(title: str) -> Optional[Dict[str, str]]:
 
 def _normalize_logo_url(src: Optional[str]) -> Optional[str]:
     """Normalize a VLR event logo src attribute to an absolute URL."""
-    cleaned = html_lib.unescape((src or "").strip())
+    cleaned = html_lib.unescape(src or "").strip()
     if not cleaned:
         return None
     if cleaned.startswith("//"):

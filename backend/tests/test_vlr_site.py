@@ -116,6 +116,8 @@ def test_hubs_extract_tournament_logos():
         ("https://owcdn.net/img/63067806d167d.png", "https://owcdn.net/img/63067806d167d.png"),
         ("http://owcdn.net/img/63067806d167d.png", "http://owcdn.net/img/63067806d167d.png"),
         ("  //owcdn.net/img/abc.png  ", "https://owcdn.net/img/abc.png"),
+        ("&#32;//owcdn.net/img/abc.png&#32;", "https://owcdn.net/img/abc.png"),
+        ("&#32;&#10;", None),
     ],
 )
 def test_normalize_logo_url(raw, expected):

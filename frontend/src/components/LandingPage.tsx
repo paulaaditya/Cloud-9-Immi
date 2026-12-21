@@ -89,10 +89,11 @@ function ScreenshotFrame({ section }: ScreenshotFrameProps) {
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
+    setFailed(false);
     if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth === 0) {
       setFailed(true);
     }
-  }, []);
+  }, [section.screenshotSrc]);
 
   const handleError = useCallback(() => {
     setFailed(true);
@@ -156,6 +157,12 @@ function ScreenshotFrame({ section }: ScreenshotFrameProps) {
 function LandingPageInner() {
   const { openPicker } = useMatchCatalog();
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const handleBackToTop = useCallback((e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -243,13 +250,13 @@ function LandingPageInner() {
               </GlassButton>
               <GlassButton
                 asChild
-                className="border-sky-300/90 bg-white/80 text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296]"
+                className="[&&]:bg-white/80 [&&]:border-sky-300/90 [&&]:text-[#006296] data-[glass-tone=light]:text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296]"
               >
                 <Link href="/events">Explore Events</Link>
               </GlassButton>
               <GlassButton
                 asChild
-                className="border-sky-300/90 bg-white/80 text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296]"
+                className="[&&]:bg-white/80 [&&]:border-sky-300/90 [&&]:text-[#006296] data-[glass-tone=light]:text-[#006296] hover:bg-sky-50 hover:border-[#008cd4] dark:[&&]:bg-white/80 dark:[&&]:border-sky-300/90 dark:[&&]:text-[#006296]"
               >
                 <Link href="/coach">Open Workspace</Link>
               </GlassButton>
@@ -328,7 +335,11 @@ function LandingPageInner() {
             <Link href="/coach" className="hover:text-[#006296] transition-colors">
               Workspace
             </Link>
-            <a href="#top" className="hover:text-[#006296] transition-colors">
+            <a
+              href="#top"
+              onClick={handleBackToTop}
+              className="hover:text-[#006296] transition-colors"
+            >
               Back to top
             </a>
           </div>

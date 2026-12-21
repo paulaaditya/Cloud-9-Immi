@@ -57,7 +57,8 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
   const scrollHomeOrRoute = useCallback(() => {
     closePicker();
     if (pathname === "/") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
     } else {
       router.push("/");
     }
@@ -126,7 +127,7 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
       : undefined);
 
   return (
-    <header className="sticky top-0 z-40 flex-shrink-0 border-b border-sky-300/70 bg-white/70 backdrop-blur-xl px-4 h-14 flex items-center gap-4 shadow-[0_8px_28px_rgba(0,140,212,0.10)]">
+    <header className="sticky top-0 z-40 flex-shrink-0 border-b border-sky-300/70 bg-white/70 backdrop-blur-xl px-2 sm:px-4 h-14 flex items-center gap-2 sm:gap-4 shadow-[0_8px_28px_rgba(0,140,212,0.10)]">
       <span
         aria-hidden
         className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-[#00aeef] to-transparent opacity-90"
@@ -139,12 +140,12 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
         className="flex items-center gap-2 shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#008cd4]"
       >
         <Cloud9Logo size={30} glow={false} showWatermark={false} />
-        <span className="text-sm font-black tracking-tight text-slate-900">
+        <span className="hidden sm:inline text-sm font-black tracking-tight text-slate-900">
           CLOUD9 <span className="text-[#008cd4]">ORACLE</span>
         </span>
       </button>
 
-      <nav aria-label="Primary navigation" onClick={handleNavClick} className="shrink-0">
+      <nav aria-label="Primary navigation" onClick={handleNavClick} className="min-w-0 overflow-x-auto">
         <GlassTabs<NavTab>
           aria-label="Site navigation"
           size="sm"
@@ -152,18 +153,18 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
           value={activeTab}
           onValueChange={handleValueChange}
           highlightClassName="bg-[#008cd4] text-white shadow-sm"
-          className="bg-sky-100/80 border border-sky-200/80 dark:[&&]:bg-sky-100/80 dark:border-sky-200/80 [&_[role=radio]]:dark:text-slate-600 [&:not([data-glass-traveling])_[role=radio][aria-checked=true]]:text-white [&_[role=radio][aria-checked=false]]:text-slate-700 [&_[role=radio][aria-checked=false]:hover]:text-[#006296]"
+          className="[&&]:bg-sky-100/80 border border-sky-200/80 dark:[&&]:bg-sky-100/80 dark:border-sky-200/80 [&_[role=radio]]:px-2.5 sm:[&_[role=radio]]:px-3.5 [&:not([data-glass-traveling])_[role=radio][aria-checked=true]]:text-white [&[data-glass-traveling]_[role=radio][aria-checked=true]]:text-slate-600 dark:[&[data-glass-traveling]_[role=radio][aria-checked=true]]:text-slate-600 [&_[role=radio][aria-checked=false]]:text-slate-700 dark:[&_[role=radio][aria-checked=false]]:text-slate-700 [&_[role=radio][aria-checked=false]:hover]:text-[#006296] dark:[&_[role=radio][aria-checked=false]:hover]:text-[#006296]"
         />
       </nav>
 
-      <div className="ml-auto flex items-center gap-2 min-w-0">
+      <div className="ml-auto hidden sm:flex items-center gap-2 min-w-0">
         {showMatchControls ? (
           <>
             <button
               type="button"
               aria-label="Change Match"
               onClick={openPicker}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-sky-300 bg-white/80 hover:border-[#008cd4] hover:bg-sky-100 text-sm font-semibold text-slate-900 max-w-[260px] transition-colors"
+              className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-md border border-sky-300 bg-white/80 hover:border-[#008cd4] hover:bg-sky-100 text-sm font-semibold text-slate-900 max-w-[260px] transition-colors"
             >
               <span className="truncate">{currentTeams}</span>
               <svg
@@ -180,7 +181,7 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
               <div
                 data-testid="series-score"
                 aria-label={`Series score ${shownScore.team1} ${shownScore.team1Maps}, ${shownScore.team2} ${shownScore.team2Maps}`}
-                className="flex items-center gap-2 rounded-md border border-sky-300 bg-white/90 px-2.5 py-1 text-sm font-bold shadow-sm shadow-sky-300/50 shrink-0"
+                className="hidden md:flex items-center gap-2 rounded-md border border-sky-300 bg-white/90 px-2.5 py-1 text-sm font-bold shadow-sm shadow-sky-300/50 shrink-0"
               >
                 <span className="hidden md:inline max-w-[120px] truncate text-slate-700">
                   {shownScore.team1}

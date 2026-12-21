@@ -1,5 +1,6 @@
 import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
+import gsap from "gsap";
 import { LandingPage } from "./LandingPage";
 import { MatchCatalogProvider } from "./MatchCatalogProvider";
 
@@ -121,6 +122,41 @@ describe("LandingPage", () => {
       } else {
         delete (HTMLImageElement.prototype as { naturalWidth?: number }).naturalWidth;
       }
+    }
+  });
+
+  it("skips GSAP animations and uses auto scroll on Back to top when prefers-reduced-motion is enabled", () => {
+    const originalMatchMedia = window.matchMedia;
+    window.scrollTo = jest.fn();
+    window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    const fromSpy = jest.spyOn(gsap, "from");
+    const contextSpy = jest.spyOn(gsap, "context");
+
+    try {
+      render(
+        <MatchCatalogProvider>
+          <LandingPage />
+        </MatchCatalogProvider>
+      );
+
+      expect(contextSpy).not.toHaveBeenCalled();
+      expect(fromSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("link", { name: /back to top/i }));
+      expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+    } finally {
+      fromSpy.mockRestore();
+      contextSpy.mockRestore();
+      window.matchMedia = originalMatchMedia;
     }
   });
 });

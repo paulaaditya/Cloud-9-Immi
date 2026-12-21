@@ -2,6 +2,7 @@ import React from "react";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { EventsExplorer } from "./EventsExplorer";
 import { MatchCatalogProvider } from "./MatchCatalogProvider";
+import { useCoachStore } from "../store/coachStore";
 
 const pushMock = jest.fn();
 let mockSearchParams = new URLSearchParams();
@@ -78,6 +79,7 @@ describe("EventsExplorer", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSearchParams = new URLSearchParams();
+    useCoachStore.setState({ selectedSeriesId: "", currentGameIndex: 0 });
     global.fetch = jest.fn((url: string | URL | Request) => {
       const s = url.toString();
       if (s.includes("/events")) {
@@ -131,6 +133,7 @@ describe("EventsExplorer", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: /vct 2025: americas stage 2/i }));
     fireEvent.click(await screen.findByText("NRG"));
+    expect(useCoachStore.getState().selectedSeriesId).toBe("530911");
     expect(pushMock).toHaveBeenCalledWith("/coach");
   });
 
