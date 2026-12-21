@@ -152,7 +152,7 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
           value={activeTab}
           onValueChange={handleValueChange}
           highlightClassName="bg-[#008cd4] text-white shadow-sm"
-          className="bg-sky-100/80 border border-sky-200/80 [&_[role=radio][aria-checked=true]]:text-white [&_[role=radio][aria-checked=false]]:text-slate-700 [&_[role=radio][aria-checked=false]:hover]:text-[#006296]"
+          className="bg-sky-100/80 border border-sky-200/80 dark:[&&]:bg-sky-100/80 dark:border-sky-200/80 [&_[role=radio]]:dark:text-slate-600 [&:not([data-glass-traveling])_[role=radio][aria-checked=true]]:text-white [&_[role=radio][aria-checked=false]]:text-slate-700 [&_[role=radio][aria-checked=false]:hover]:text-[#006296]"
         />
       </nav>
 
