@@ -94,3 +94,54 @@ def test_catalog_is_newest_first_and_skips_unreachable_events():
     assert dates == sorted(dates, reverse=True)
     sen_c9 = next(r for r in rows if r["match_id"] == "475898")
     assert sen_c9["year"] == 2025 and sen_c9["region"] == "Americas" and sen_c9["stage"] == "Stage 1"
+
+
+def test_hubs_extract_tournament_logos():
+    events_2025 = site.parse_vct_hub(fixture_page(f"{B}/vct-2025"), 2025)
+    assert events_2025
+    assert all(
+        isinstance(e.get("logo_url"), str) and e["logo_url"].startswith("https://")
+        for e in events_2025
+    )
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (None, None),
+        ("", None),
+        ("   ", None),
+        ("//owcdn.net/img/63067806d167d.png", "https://owcdn.net/img/63067806d167d.png"),
+        ("/img/vlr/tmp/vlr.png", f"{B}/img/vlr/tmp/vlr.png"),
+        ("https://owcdn.net/img/63067806d167d.png", "https://owcdn.net/img/63067806d167d.png"),
+        ("http://owcdn.net/img/63067806d167d.png", "http://owcdn.net/img/63067806d167d.png"),
+        ("  //owcdn.net/img/abc.png  ", "https://owcdn.net/img/abc.png"),
+    ],
+)
+def test_normalize_logo_url(raw, expected):
+    assert site._normalize_logo_url(raw) == expected
+
+
+def test_parse_vct_hub_handles_missing_and_empty_logo():
+    html = """
+    <a class="wf-card mod-flex event-item" href="/event/9001/valorant-champions-2025">
+      <div class="event-item-thumb"></div>
+      <div class="event-item-title">Valorant Champions 2025</div>
+      <img src="//owcdn.net/img/outside.png" loading="lazy">
+    </a>
+    <a class="wf-card mod-flex event-item" href="/event/9002/valorant-masters-toronto-2025">
+      <div class="event-item-thumb"><img src="   " loading="lazy"></div>
+      <div class="event-item-title">Valorant Masters Toronto 2025</div>
+    </a>
+    <a class="wf-card mod-flex event-item" href="/event/9003/vct-2025-americas-stage-1">
+      <div class="event-item-thumb"><img src="/img/vlr/tmp/event.png" loading="lazy"></div>
+      <div class="event-item-title">VCT 2025: Americas Stage 1</div>
+    </a>
+    """
+    events = site.parse_vct_hub(html, 2025)
+    by_id = {e["event_id"]: e["logo_url"] for e in events}
+    assert by_id == {
+        "9001": None,
+        "9002": None,
+        "9003": f"{B}/img/vlr/tmp/event.png",
+    }

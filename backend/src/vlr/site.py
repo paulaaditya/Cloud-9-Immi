@@ -148,6 +148,20 @@ def classify_event(title: str) -> Optional[Dict[str, str]]:
     return {"region": region, "stage": stage}
 
 
+def _normalize_logo_url(src: Optional[str]) -> Optional[str]:
+    """Normalize a VLR event logo src attribute to an absolute URL."""
+    cleaned = html_lib.unescape((src or "").strip())
+    if not cleaned:
+        return None
+    if cleaned.startswith("//"):
+        return f"https:{cleaned}"
+    if cleaned.startswith("/"):
+        return f"{VLR_BASE}{cleaned}"
+    if cleaned.startswith(("https://", "http://")):
+        return cleaned
+    return None
+
+
 def parse_vct_hub(page: str, year: int) -> List[Dict[str, Any]]:
     """Included events on a /vct-{year} hub page."""
     out: List[Dict[str, Any]] = []
@@ -163,6 +177,9 @@ def parse_vct_hub(page: str, year: int) -> List[Dict[str, Any]]:
             continue
         status = re.search(r"event-item-desc-item-status mod-(\w+)", block)
         dates = re.search(r'class="event-item-desc-item mod-dates">\s*(.*?)<div', block, re.S)
+        thumb_div = re.search(r'class="event-item-thumb"[^>]*>(.*?)</div>', block, re.S)
+        thumb_img = re.search(r'<img[^>]+src=["\']([^"\']*)["\']', thumb_div.group(1), re.S) if thumb_div else None
+        logo_url = _normalize_logo_url(thumb_img.group(1)) if thumb_img else None
         seen.add(href.group(1))
         out.append(
             {
@@ -174,6 +191,7 @@ def parse_vct_hub(page: str, year: int) -> List[Dict[str, Any]]:
                 "stage": kind["stage"],
                 "status": status.group(1) if status else "unknown",
                 "dates": _text(dates.group(1)) if dates else "",
+                "logo_url": logo_url,
             }
         )
     return out

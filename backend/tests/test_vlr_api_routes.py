@@ -176,3 +176,26 @@ def test_vlr_round_not_found_error_404(mock_logs, mock_details):
     assert "round 99 not found" in resp.json()["detail"].lower()
 
 
+def test_events_endpoint_includes_logo_url(monkeypatch):
+    async def fake_events():
+        return [
+            {
+                "event_id": "2283",
+                "slug": "valorant-champions-2025",
+                "name": "Valorant Champions 2025",
+                "year": 2025,
+                "region": "International",
+                "stage": "Champions",
+                "status": "completed",
+                "dates": "Sep 12-Oct 6",
+                "logo_url": "https://owcdn.net/img/63067806d167d.png",
+            }
+        ]
+
+    monkeypatch.setattr("src.vlr.site.get_vct_events", fake_events)
+    res = client.get("/api/v1/events")
+    assert res.status_code == 200
+    body = res.json()
+    assert body[0]["logo_url"] == "https://owcdn.net/img/63067806d167d.png"
+
+
