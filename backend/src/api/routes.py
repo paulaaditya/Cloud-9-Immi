@@ -1,10 +1,13 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
+import json
 import logging
 import re
+import time
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, field_validator
 
 from src.ai import match_analyst
@@ -16,9 +19,18 @@ from src.data.vlr_client import MatchNotFound, VLRClient
 from src.data.vlr_parser import normalize_vlr_series
 from src.models.vlr_models import VLRPlayerStat
 from src.vlr.replay_builder import _resolve_map_name, _resolve_teams, build_vlr_replay
-from src.vlr.vod_scraper import fetch_vlr_match_vods
+from src.vlr.vod_scraper import fetch_vlr_match_vods, parse_youtube_time_s
 from src.vlr import site
 from src.vlr.logs_scraper import apply_vlr_replay, fetch_vlr_match_stats
+from src.scouting.grid_service import (
+    build_grid_coaching_report,
+    build_grid_event_stats,
+    build_grid_match_replay,
+    build_grid_parsed_series,
+    build_grid_scouting_context,
+    list_grid_events,
+    list_grid_series,
+)
 from src.scouting.match_stats import get_game_stats as get_grid_game_stats
 from src.scouting.match_replay import find_grid_game
 from src.scouting.replay import build_replay as build_grid_replay
@@ -68,41 +80,25 @@ async def get_featured_series_endpoint(
     event: Optional[str] = Query(None, description="Event id or part of its name"),
     year: Optional[int] = Query(None, description="VCT season"),
     region: Optional[str] = Query(None, description="Americas, EMEA, Pacific, China or International"),
-    stage: Optional[str] = Query(None, description="Kickoff, Stage 1, Stage 2, League, Masters ..., Champions, LOCK//IN"),
+    stage: Optional[str] = Query(None, description="Kickoff, Stage 1, Stage 2, Masters, Champions"),
     start_date: Optional[str] = Query(None, description="On or after YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="On or before YYYY-MM-DD"),
-    search: Optional[str] = Query(None, description="Free text over teams and event"),
+    search: Optional[str] = Query(None, description="Free text over teams, event, or maps"),
     limit: int = Query(5000, ge=1, le=5000),
 ):
-    """Every completed VCT league and international match since LOCK//IN 2023, from vlr.gg."""
-    try:
-        rows = await site.get_catalog()
-    except site.VlrSiteError as exc:
-        raise HTTPException(status_code=502, detail=f"vlr.gg unavailable: {exc}")
-    out = []
-    for m in rows:
-        if team and _norm(team) not in (_norm(m["team1"]), _norm(m["team2"])):
-            continue
-        if event and event != m["event_id"] and event.lower() not in m["event"].lower():
-            continue
-        if year and m["year"] != year:
-            continue
-        if region and region.lower() != m["region"].lower():
-            continue
-        if stage and stage.lower() not in m["stage"].lower():
-            continue
-        if start_date and (m.get("date") or "") < start_date:
-            continue
-        if end_date and (m.get("date") or "9999") > end_date:
-            continue
-        if search:
-            hay = f"{m['team1']} {m['team2']} {m['event']} {m['stage']} {m['region']}".lower()
-            if not all(w in hay for w in search.lower().split()):
-                continue
-        out.append(_catalog_entry(m))
-        if len(out) >= limit:
-            break
-    return out
+    """All series in the local GRID dataset (full positions, economy, HP, spike, and abilities)."""
+    return await run_in_threadpool(
+        list_grid_series,
+        team=team,
+        event=event,
+        year=year,
+        region=region,
+        stage=stage,
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
+        limit=limit,
+    )
 
 
 @router.get("/vlr/img")
@@ -117,11 +113,8 @@ async def get_vlr_icon(path: str = Query(..., description="vlr.gg kill-feed icon
 
 @router.get("/events", response_model=List[Dict[str, Any]])
 async def get_events_endpoint():
-    """The VCT events the catalog covers (from the vlr.gg season hubs), newest first."""
-    try:
-        return await site.get_vct_events()
-    except site.VlrSiteError as exc:
-        raise HTTPException(status_code=502, detail=f"vlr.gg unavailable: {exc}")
+    """All tournaments covered by the local GRID dataset, newest first."""
+    return await run_in_threadpool(list_grid_events)
 
 
 @router.get("/series/{series_id}/coaching-report")
@@ -168,169 +161,79 @@ async def _load_match(match_id: str, game_id: Optional[str]):
 @router.get("/vlr/match/{match_id}/coaching-report")
 async def get_vlr_coaching_report(
     match_id: str,
-    game_id: Optional[str] = Query("1", description="Game index or map ID"),
+    game_id: Optional[str] = Query("1", description="1-based game index in the series"),
     target_team: Optional[str] = Query(
         None, description="Target team name to attribute mistakes for. Defaults to team1."
     ),
 ):
-    """Generate comprehensive coaching report for a VLR match."""
-    details, logs = await _load_match(match_id, game_id)
-
-    active_game_id = str(game_id or "1")
-    parsed = normalize_vlr_series(logs, details)
-
-    # Extract player stats dictionary for active map
-    player_stats_map: Dict[str, VLRPlayerStat] = {}
-    if details and details.data.maps:
-        matched_map = next((m for m in details.data.maps if str(m.map_id) == active_game_id), None)
-        target_map = matched_map or details.data.maps[0]
-        for s in target_map.stats:
-            player_stats_map[s.player] = s
-
-    all_mistakes = []
-    round_insights = []
-    coach_team = (
-        target_team
-        if isinstance(target_team, str) and target_team.strip()
-        else parsed.team1_name
+    """Generate comprehensive coaching report from local GRID telemetry."""
+    try:
+        g_idx = max(0, int(game_id or "1") - 1)
+    except ValueError:
+        g_idx = 0
+    report = await build_grid_coaching_report(
+        match_id,
+        game_index=g_idx,
+        target_team=target_team if isinstance(target_team, str) else None,
     )
-
-    active_game = next((g for g in parsed.games if str(g.game_id) == active_game_id), None)
-    if not active_game and parsed.games:
-        active_game = parsed.games[0]
-
-    if active_game:
-        for r in active_game.rounds:
-            round_mistakes = detect_vlr_round_mistakes(
-                r, player_stats_map, target_team=coach_team
-            )
-            all_mistakes.extend(round_mistakes)
-            insight = await llm_coach.generate_round_insight(
-                r, round_mistakes, player_stats_map
-            )
-            round_insights.append(insight)
-
-    # Calculate selected game index
-    selected_index = 0
-    for idx, g in enumerate(parsed.games):
-        if str(g.game_id) == active_game_id:
-            selected_index = idx
-            break
-
-    # Construct roster dictionary for report card enrichment
-    roster_dict = {
-        name: {
-            "player_name": name,
-            "character_name": stat.agent or "Agent",
-            "team_name": stat.team or coach_team,
-        }
-        for name, stat in player_stats_map.items()
-    }
-
-    cards = build_player_report_cards(all_mistakes, roster=roster_dict)
-    drills = generate_prescribed_drills(all_mistakes)
-
-    return {
-        "series_id": parsed.series_id,
-        "team1_name": parsed.team1_name,
-        "team2_name": parsed.team2_name,
-        "total_games": len(parsed.games),
-        "selected_game_index": selected_index,
-        "games": parsed.games,
-        "player_stats": player_stats_map,
-        "total_mistakes_detected": len(all_mistakes),
-        "mistakes": all_mistakes,
-        "player_reports": cards,
-        "prescribed_drills": drills,
-        "round_insights": round_insights,
-    }
+    if report is None:
+        raise HTTPException(status_code=404, detail=f"GRID series {match_id} not found")
+    return report
 
 
 @router.get("/vlr/match/{match_id}/round/{round_num}/insight")
 async def get_vlr_round_insight(
     match_id: str,
     round_num: int,
-    game_id: Optional[str] = Query("1", description="Game index or map ID"),
+    game_id: Optional[str] = Query("1", description="1-based game index in the series"),
     target_team: Optional[str] = Query(
         None, description="Target team name to attribute mistakes for. Defaults to team1."
     ),
 ):
-    """Generate tactical coaching insight for a specific round of a VLR match."""
-    details, logs = await _load_match(match_id, game_id)
-
-    active_game_id = str(game_id or "1")
-    parsed = normalize_vlr_series(logs, details)
-
-    player_stats_map: Dict[str, VLRPlayerStat] = {}
-    if details and details.data.maps:
-        matched_map = next((m for m in details.data.maps if str(m.map_id) == active_game_id), None)
-        target_map = matched_map or details.data.maps[0]
-        for s in target_map.stats:
-            player_stats_map[s.player] = s
-
-    active_game = next((g for g in parsed.games if str(g.game_id) == active_game_id), None)
-    if not active_game and parsed.games:
-        active_game = parsed.games[0]
-
+    """Generate tactical coaching insight for a specific round from GRID telemetry."""
+    try:
+        g_idx = max(0, int(game_id or "1") - 1)
+    except ValueError:
+        g_idx = 0
+    built = await run_in_threadpool(build_grid_parsed_series, match_id, g_idx)
+    if built is None:
+        raise HTTPException(status_code=404, detail=f"GRID series {match_id} not found")
+    parsed, player_stats_map, _data, _active_gid = built
+    active_game = parsed.games[g_idx] if 0 <= g_idx < len(parsed.games) else (parsed.games[0] if parsed.games else None)
     if not active_game:
-        raise HTTPException(
-            status_code=404, detail=f"No games found for match {match_id}"
-        )
-
+        raise HTTPException(status_code=404, detail=f"No games found for GRID series {match_id}")
     target_round = next((r for r in active_game.rounds if r.round_number == round_num), None)
     if not target_round:
         raise HTTPException(
             status_code=404,
-            detail=f"Round {round_num} not found in match {match_id} (game {active_game_id})",
+            detail=f"Round {round_num} not found in series {match_id} (game {g_idx + 1})",
         )
-
-    coach_team = (
-        target_team
-        if isinstance(target_team, str) and target_team.strip()
-        else parsed.team1_name
+    coach_team = target_team.strip() if isinstance(target_team, str) and target_team.strip() else parsed.team1_name
+    round_mistakes = detect_vlr_round_mistakes(target_round, player_stats_map, target_team=coach_team)
+    replay = await run_in_threadpool(build_grid_match_replay, match_id, g_idx)
+    replay_round = (
+        next((r for r in (replay.get("rounds") or []) if r.get("n") == round_num), None)
+        if replay
+        else None
     )
-    round_mistakes = detect_vlr_round_mistakes(
-        target_round, player_stats_map, target_team=coach_team
+    return await llm_coach.generate_round_insight(
+        target_round,
+        round_mistakes,
+        player_stats_map,
+        replay_round=replay_round,
+        map_name=replay.get("map") if replay else None,
     )
-    insight = await llm_coach.generate_round_insight(
-        target_round, round_mistakes, player_stats_map
-    )
-    return insight
 
 
 @router.get("/stats/overview")
 async def get_season_stats_overview(
-    event_id: Optional[str] = Query(None, description="vlr.gg event id; defaults to the latest completed event"),
+    event_id: Optional[str] = Query(None, description="GRID event slug; defaults to latest covered event"),
 ):
-    """Event-wide player, map and agent stats, straight from vlr.gg's event stats/agents pages."""
-    try:
-        events = await site.get_vct_events()
-        done = [e for e in events if e.get("status") != "upcoming"]
-        ev = next((e for e in done if e["event_id"] == str(event_id)), None) if event_id else None
-        if ev is None:
-            if event_id:
-                raise HTTPException(status_code=404, detail=f"Event {event_id} is not a covered VCT event")
-            ev = next((e for e in events if e.get("status") == "completed"), done[0] if done else None)
-        if ev is None:
-            raise HTTPException(status_code=404, detail="No VCT events found")
-        stats = await site.get_event_stats(ev["event_id"], completed=ev.get("status") == "completed")
-        matches = [m for m in await site.get_catalog() if m["event_id"] == ev["event_id"]]
-    except site.VlrSiteError as exc:
-        raise HTTPException(status_code=502, detail=f"vlr.gg unavailable: {exc}")
-    total = stats["maps_played"] or sum(m["played"] for m in stats["maps"])
-    return {
-        "event": ev,
-        "events": done,
-        "matches": len(matches),
-        "maps_played": total,
-        "maps": [
-            {**m, "pick_rate": round(100 * m["played"] / total, 1) if total else 0.0}
-            for m in sorted(stats["maps"], key=lambda r: -r["played"])
-        ],
-        "players": stats["players"],
-        "agents": stats["agents"],
-        "source": f"https://www.vlr.gg/event/stats/{ev['event_id']}",
-    }
+    """Event-wide player, map, and agent stats derived strictly from local GRID telemetry."""
+    stats = await run_in_threadpool(build_grid_event_stats, event_id)
+    if stats is None:
+        raise HTTPException(status_code=404, detail=f"GRID event {event_id} not found")
+    return stats
 
 
 class MomentPin(BaseModel):
@@ -344,6 +247,11 @@ class MomentPin(BaseModel):
     note: Optional[str] = None
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str
+
+
 class ChatRequest(BaseModel):
     message: str
     series_id: Optional[str] = None
@@ -352,6 +260,7 @@ class ChatRequest(BaseModel):
     replay_t: Optional[float] = None
     vod_t: Optional[float] = None
     pin: Optional[MomentPin] = None
+    history: List[ChatTurn] = []
 
     @field_validator("message")
     @classmethod
@@ -367,38 +276,128 @@ class RoundAnalysisRequest(BaseModel):
     round_number: int
 
 
-async def _match_context(series_id: str, game_index: int, round_number: Optional[int] = None) -> str:
-    """Raw match facts (scoreboard, rounds) for the local model. No detector output is included."""
-    game_id = str(game_index + 1)
-    details, logs = await _load_match(series_id, game_id)
-    parsed = normalize_vlr_series(logs, details)
-    stats: Dict[str, VLRPlayerStat] = {}
-    if details and details.data.maps:
-        matched = next((m for m in details.data.maps if str(m.map_id) == game_id), None)
-        for s in (matched or details.data.maps[0]).stats:
-            stats[s.player] = s
-    return match_analyst.build_match_context(parsed, game_index, stats, round_number)
+async def _load_annotated_replay_for_ai(
+    series_id: str,
+    game_index: int,
+    details: Any,
+    logs: Any,
+) -> Optional[Dict[str, Any]]:
+    """Best-effort annotated 2D replay (GRID first, then vlr.gg 2D logs) for AI spatial context."""
+    active_game_id = str(game_index + 1)
+    try:
+        teams, _ = _resolve_teams(logs, details)
+        map_name = _resolve_map_name(logs, details, active_game_id)
+        grid = await run_in_threadpool(
+            _grid_replay_for, teams["T1"], teams["T2"], map_name, details.data.date
+        )
+        if grid is not None:
+            return grid[1]
+        parsed_2d = await vlr_client.get_parsed_logs(series_id, active_game_id)
+        if parsed_2d and parsed_2d.get("rounds"):
+            base = build_vlr_replay(logs, details)
+            return apply_vlr_replay(base, parsed_2d)
+    except Exception as exc:
+        log.debug("2D replay context unavailable for %s game %s: %s", series_id, active_game_id, exc)
+    return None
 
 
-@router.post("/chat")
-async def post_chat(req: ChatRequest):
-    """Answer a coach question with the local model, grounded in VLR match data."""
-    context = (
-        await _match_context(req.series_id, req.game_index, req.round_number)
-        if req.series_id
-        else "No match is selected."
+_MATCH_CTX_CACHE: Dict[str, tuple[float, str]] = {}
+_MATCH_CTX_TTL_S = 300.0
+_MATCH_CTX_MAX_ENTRIES = 64
+
+
+async def _match_context(
+    series_id: str,
+    game_index: int,
+    round_number: Optional[int] = None,
+    replay_t: Optional[float] = None,
+    vod_t: Optional[float] = None,
+    pin: Optional[MomentPin] = None,
+) -> str:
+    """Raw GRID match facts (scoreboard, pre-round setup, buy-phase & live abilities, callouts) for the local model."""
+    pin_dump = pin.model_dump() if pin is not None else None
+    cache_key = json.dumps(
+        [series_id, game_index, round_number, replay_t, vod_t, pin_dump],
+        sort_keys=True,
     )
-    result = await run_in_threadpool(match_analyst.analyze, req.message, context)
-    return {
-        "available": result["available"],
-        "model": result.get("model"),
-        "reply": result.get("text") or f"The local model is unavailable: {result.get('reason')}",
-    }
+    now = time.monotonic()
+    cached = _MATCH_CTX_CACHE.get(cache_key)
+    if cached is not None and (now - cached[0]) < _MATCH_CTX_TTL_S:
+        return cached[1]
+
+    built_series = await run_in_threadpool(build_grid_parsed_series, series_id, game_index)
+    if built_series is None:
+        raise HTTPException(status_code=404, detail=f"GRID series {series_id} not found")
+    parsed, stats, _data, _active_gid = built_series
+
+    replay: Optional[Dict[str, Any]] = await run_in_threadpool(build_grid_match_replay, series_id, game_index)
+    replay_round: Optional[Dict[str, Any]] = None
+    if replay and round_number is not None:
+        replay_round = next(
+            (r for r in (replay.get("rounds") or []) if r.get("n") == round_number),
+            None,
+        )
+
+    map_name = replay.get("map") if replay else (parsed.games[game_index].map_name if 0 <= game_index < len(parsed.games) else None)
+    scouting_ctx = await run_in_threadpool(
+        build_grid_scouting_context, parsed.team1_name, parsed.team2_name, map_name
+    )
+
+    built = match_analyst.build_match_context(
+        parsed,
+        game_index,
+        stats,
+        round_number,
+        replay_round=replay_round,
+        map_name=map_name,
+        coord_space=(replay.get("coord_space") or "world") if replay else "world",
+        bounds=replay.get("bounds") if replay else None,
+        replay_t=replay_t,
+        vod_t=vod_t,
+        pin=pin_dump,
+        scouting_context=scouting_ctx,
+    )
+    if len(_MATCH_CTX_CACHE) >= _MATCH_CTX_MAX_ENTRIES:
+        oldest_key = min(_MATCH_CTX_CACHE.items(), key=lambda item: item[1][0])[0]
+        _MATCH_CTX_CACHE.pop(oldest_key, None)
+    _MATCH_CTX_CACHE[cache_key] = (now, built)
+    return built
 
 
-@router.post("/analysis/round")
-async def post_round_analysis(req: RoundAnalysisRequest):
-    """Local-model debrief for one round of one map."""
+def _chat_history_payload(turns: List[ChatTurn]) -> Optional[List[Dict[str, str]]]:
+    items = [{"role": t.role, "content": t.text.strip()} for t in turns if t.text.strip()]
+    return items[-8:] if items else None
+
+
+def _sse_response(events: Any) -> StreamingResponse:
+    def event_stream():
+        for event in events:
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def _resolve_chat_context(req: ChatRequest) -> str:
+    if not req.series_id:
+        return "No match is selected."
+    return await _match_context(
+        req.series_id,
+        req.game_index,
+        req.round_number,
+        replay_t=req.replay_t,
+        vod_t=req.vod_t,
+        pin=req.pin,
+    )
+
+
+async def _round_analysis_inputs(req: RoundAnalysisRequest) -> tuple[str, str]:
     context = await _match_context(req.series_id, req.game_index, req.round_number)
     if f"Round {req.round_number}:" not in context:
         raise HTTPException(status_code=404, detail=f"Round {req.round_number} not found")
@@ -406,6 +405,34 @@ async def post_round_analysis(req: RoundAnalysisRequest):
         f"Debrief round {req.round_number}: what decided it, who made the key plays or errors, "
         "and what should the team change."
     )
+    return question, context
+
+
+@router.post("/chat")
+async def post_chat(req: ChatRequest):
+    """Answer a coach question with the local model, grounded in VLR match data."""
+    context = await _resolve_chat_context(req)
+    history = _chat_history_payload(req.history)
+    result = await run_in_threadpool(match_analyst.analyze, req.message, context, history=history)
+    return {
+        "available": result["available"],
+        "model": result.get("model"),
+        "reply": result.get("text") or f"The local model is unavailable: {result.get('reason')}",
+    }
+
+
+@router.post("/chat/stream")
+async def post_chat_stream(req: ChatRequest):
+    """Stream a coach answer as Server-Sent Events (`data: {type, ...}\\n\\n`)."""
+    context = await _resolve_chat_context(req)
+    history = _chat_history_payload(req.history)
+    return _sse_response(match_analyst.analyze_stream(req.message, context, history=history))
+
+
+@router.post("/analysis/round")
+async def post_round_analysis(req: RoundAnalysisRequest):
+    """Local-model debrief for one round of one map."""
+    question, context = await _round_analysis_inputs(req)
     result = await run_in_threadpool(match_analyst.analyze, question, context)
     return {
         "available": result["available"],
@@ -415,66 +442,106 @@ async def post_round_analysis(req: RoundAnalysisRequest):
     }
 
 
+@router.post("/analysis/round/stream")
+async def post_round_analysis_stream(req: RoundAnalysisRequest):
+    """Stream a local-model debrief for one round as Server-Sent Events."""
+    question, context = await _round_analysis_inputs(req)
+    return _sse_response(match_analyst.analyze_stream(question, context))
+
+
+def _yt_vid_id(url: str) -> str:
+    m = re.search(r"(?:[?&]v=|youtu\.be/)([A-Za-z0-9_-]{11})", url or "")
+    return m.group(1) if m else (url or "").strip()
+
+
+def _next_same_video_start_s(
+    vod_links: Optional[List[Dict[str, Any]]],
+    target_url: str,
+    start_s: float,
+) -> Optional[float]:
+    """Return the next map's ?t= start on the same YouTube video ID, if any."""
+    if not vod_links or not target_url:
+        return None
+    req_vid = _yt_vid_id(target_url)
+    later = sorted(
+        parse_youtube_time_s(v.get("url", ""))
+        for v in vod_links
+        if _yt_vid_id(v.get("url", "")) == req_vid and parse_youtube_time_s(v.get("url", "")) > start_s + 60.0
+    )
+    return later[0] if later else None
+
+
+def _analysis_matches_target_vod(
+    cached: Optional[Dict[str, Any]],
+    target_url: str,
+    vod_links: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
+    """Validate cached VOD round analysis against target_url and multi-map window bounds."""
+    if not cached:
+        return False
+    cached_url = (cached.get("youtube_url") or "").strip()
+    if cached_url:
+        if not target_url:
+            return True
+        return (
+            _yt_vid_id(cached_url) == _yt_vid_id(target_url)
+            and abs(parse_youtube_time_s(cached_url) - parse_youtube_time_s(target_url)) <= 2.0
+        )
+    if not target_url:
+        return True
+    url_t = parse_youtube_time_s(target_url)
+    next_start = _next_same_video_start_s(vod_links, target_url, url_t)
+    if url_t == 0.0 and next_start is None:
+        return True
+    r1_start = float(cached.get("r1_start_s") or 0.0)
+    if r1_start <= 0.0 or r1_start < url_t - 120.0:
+        return False
+    if next_start is not None and r1_start >= next_start - 60.0:
+        return False
+    return True
+
+
+async def _load_grid_replay_response(sid: str, game_id: Optional[str]) -> Dict[str, Any]:
+    try:
+        g_idx = max(0, int(game_id or "1") - 1)
+    except ValueError:
+        g_idx = 0
+    replay = await run_in_threadpool(build_grid_match_replay, sid, g_idx)
+    if replay is None:
+        return {"matched": False, "reason": f"No GRID replay telemetry found for series {sid} game {g_idx + 1}", "scoreboard": None}
+
+    map_name = str(replay.get("map") or "").lower()
+    cached_analysis = load_vod_analysis(sid, map_name)
+    if cached_analysis is not None:
+        vod_entry: Dict[str, Any] = {
+            "url": cached_analysis.get("youtube_url") or "",
+            "title": f"{map_name.title()} VOD",
+            "channel": "",
+            "r1_start_s": float(cached_analysis.get("r1_start_s") or 0.0),
+            "round_nudges": {int(k): float(v) for k, v in (cached_analysis.get("round_nudges") or {}).items()},
+            "minimap_windows": [tuple(w) for w in (cached_analysis.get("minimap_windows") or [])],
+            "round_timestamps": list(cached_analysis.get("round_timestamps") or []),
+        }
+        replay["vod"] = vod_entry
+    return replay
+
+
+@router.get("/series/{series_id}/replay")
+async def get_grid_series_replay(
+    series_id: str,
+    game_id: Optional[str] = Query("1", description="1-based index of a played map"),
+):
+    """Full GRID 2D replay for one map (continuous positions, buy-phase & live abilities, HP, spike, economy)."""
+    return await _load_grid_replay_response(series_id, game_id)
+
+
 @router.get("/vlr/match/{match_id}/replay")
 async def get_vlr_match_replay(
     match_id: str,
     game_id: Optional[str] = Query("1", description="1-based index of a played map"),
 ):
-    """2D replay for one map of a real vlr.gg match.
-
-    1) GRID telemetry for this exact game when the GRID set has it (continuous positions, HP, utility);
-    2) otherwise vlr.gg's own 2D Replay (everyone's position at every kill / plant / defuse).
-    The VOD comes from the match page's links (or a YouTube search when vlr.gg lists none).
-    """
-    active_game_id = str(game_id or "1")
-    details, logs = await _load_match(match_id, game_id)
-
-    teams, _ = _resolve_teams(logs, details)
-    map_name = _resolve_map_name(logs, details, active_game_id)
-    event_name = str((details.data.event or {}).get("name") or "")
-
-    vod_links = await fetch_vlr_match_vods(match_id)
-    vod_entry = None
-    if not any(v.get("game_index") == int(active_game_id) for v in vod_links):
-        vod_entry = await run_in_threadpool(
-            discover_youtube_vod, match_id, teams["T1"], teams["T2"], map_name, event_name
-        )
-
-    cached_analysis = load_vod_analysis(match_id, map_name)
-    round_timestamps = cached_analysis.get("round_timestamps") if cached_analysis else None
-    if vod_entry is not None and cached_analysis is not None:
-        if cached_analysis.get("r1_start_s"):
-            vod_entry["r1_start_s"] = float(cached_analysis["r1_start_s"])
-        if cached_analysis.get("round_nudges"):
-            vod_entry["round_nudges"] = {int(k): float(v) for k, v in cached_analysis["round_nudges"].items()}
-        if cached_analysis.get("minimap_windows"):
-            vod_entry["minimap_windows"] = [tuple(w) for w in cached_analysis["minimap_windows"]]
-
-    base = build_vlr_replay(
-        logs,
-        details,
-        vod_links=vod_links,
-        round_timestamps=round_timestamps,
-        vod_entry=vod_entry,
-    )
-    board = await _vlr_scoreboard(match_id, map_name)
-
-    grid = await run_in_threadpool(_grid_replay_for, teams["T1"], teams["T2"], map_name, details.data.date)
-    if grid is not None:
-        merged = _merge_grid_replay(base, *grid)
-        merged["scoreboard"] = board or await _grid_scoreboard(grid[0])
-        return {"matched": True, **merged}
-
-    try:
-        parsed = await vlr_client.get_parsed_logs(match_id, active_game_id)
-    except (MatchNotFound, site.VlrSiteError) as exc:
-        log.info("vlr.gg 2D replay unavailable for %s map %s: %s", match_id, active_game_id, exc)
-        parsed = None
-    if not parsed or not parsed.get("rounds"):
-        return {"matched": False, "reason": "vlr.gg has no 2D replay for this map", "scoreboard": board}
-    replay = apply_vlr_replay(base, parsed)
-    replay["scoreboard"] = board
-    return {"matched": True, **replay}
+    """GRID-backed 2D replay alias kept for route compatibility."""
+    return await _load_grid_replay_response(match_id, game_id)
 
 
 async def _vlr_scoreboard(vlr_id: Optional[str], map_name: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -577,15 +644,32 @@ class AnalyzeVodUrlRequest(BaseModel):
 async def post_analyze_vod_url(req: AnalyzeVodUrlRequest):
     """Run or return cached HUD timer OCR round detection for a YouTube VOD URL."""
     cached = load_vod_analysis(req.series_id, req.map_name)
+    vod_links = None
     if cached is not None and cached.get("round_timestamps"):
-        return cached
+        cached_url = (cached.get("youtube_url") or "").strip()
+        if not cached_url:
+            vod_links = await fetch_vlr_match_vods(req.series_id)
+        if _analysis_matches_target_vod(cached, req.youtube_url, vod_links):
+            return cached
+
+    start_s = parse_youtube_time_s(req.youtube_url)
+    if vod_links is None:
+        vod_links = await fetch_vlr_match_vods(req.series_id)
+    end_s = _next_same_video_start_s(vod_links, req.youtube_url, start_s)
+
     try:
+        kwargs: Dict[str, Any] = {}
+        if start_s > 0.0:
+            kwargs["start_s"] = start_s
+        if end_s is not None:
+            kwargs["end_s"] = end_s
         return await run_in_threadpool(
             analyze_youtube_vod_rounds,
             req.series_id,
             req.map_name,
             req.youtube_url,
             req.expected_rounds,
+            **kwargs,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"VOD round analysis failed: {exc}") from exc

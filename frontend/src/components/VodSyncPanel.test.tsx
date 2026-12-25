@@ -1292,4 +1292,184 @@ describe("VodSyncPanel", () => {
       delete ytWin.YT;
     }
   });
+
+  it("activates videoClockActive for local video files and suppresses round snap-back during round seek lock", async () => {
+    jest.useFakeTimers();
+    const onVideoClockChange = jest.fn();
+    const onSeekReplay = jest.fn();
+    let curTime = 380;
+    const mockPlayer = {
+      seekTo: jest.fn(),
+      playVideo: jest.fn(),
+      pauseVideo: jest.fn(),
+      getCurrentTime: jest.fn(() => curTime),
+      setPlaybackRate: jest.fn(),
+      getPlayerState: jest.fn(() => 2),
+      destroy: jest.fn(),
+    };
+    const ytWin = window as unknown as { YT?: { Player: jest.Mock } };
+    ytWin.YT = {
+      Player: jest.fn((_el: unknown, opts?: { events?: { onReady?: (e: { target: typeof mockPlayer }) => void } }) => {
+        opts?.events?.onReady?.({ target: mockPlayer });
+        return mockPlayer;
+      }),
+    };
+
+    try {
+      const { rerender } = render(
+        <VodSyncPanel
+          seriesId="2775984"
+          gameId="g1"
+          vodMeta={{
+            url: "https://www.youtube.com/watch?v=m5MbUbRjjU0",
+            title: "C9 vs. SEN",
+            channel: "VCT",
+            r1_start_s: 380,
+          }}
+          roundN={1}
+          roundOffsetS={0}
+          rounds={ROUNDS}
+          t={0}
+          playing={false}
+          speed={4}
+          seekRequest={null}
+          onSeekReplay={onSeekReplay}
+          onPlayingChange={jest.fn()}
+          onVideoClockChange={onVideoClockChange}
+        />
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      // Playback rate caps at 2x for YouTube API compatibility
+      expect(mockPlayer.setPlaybackRate).toHaveBeenCalledWith(2);
+
+      // Explicit round seek to Round 2 with autoPlay=true -> seeks to 475, locks R2, retries playVideo while state != 1
+      rerender(
+        <VodSyncPanel
+          seriesId="2775984"
+          gameId="g1"
+          vodMeta={{
+            url: "https://www.youtube.com/watch?v=m5MbUbRjjU0",
+            title: "C9 vs. SEN",
+            channel: "VCT",
+            r1_start_s: 380,
+          }}
+          roundN={2}
+          roundOffsetS={95}
+          rounds={ROUNDS}
+          t={0}
+          playing={true}
+          speed={1}
+          seekRequest={{ roundN: 2, t: 0, nonce: 1, autoPlay: true }}
+          onSeekReplay={onSeekReplay}
+          onPlayingChange={jest.fn()}
+          onVideoClockChange={onVideoClockChange}
+        />
+      );
+      expect(mockPlayer.seekTo).toHaveBeenCalledWith(475, true);
+
+      // Stale curTime=380 (R1) reported within 1000ms lock window must NOT snap back to R1
+      await act(async () => {
+        jest.advanceTimersByTime(250);
+      });
+      expect(onSeekReplay).not.toHaveBeenCalledWith(1, expect.anything());
+      expect(mockPlayer.playVideo.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+      // Paused event seek whose keyframe lands 0.6s away must NOT trigger activeYtScrub after pollSuppress expires
+      curTime = 475;
+      await act(async () => {
+        jest.advanceTimersByTime(1100);
+      });
+      onSeekReplay.mockClear();
+      rerender(
+        <VodSyncPanel
+          seriesId="2775984"
+          gameId="g1"
+          vodMeta={{
+            url: "https://www.youtube.com/watch?v=m5MbUbRjjU0",
+            title: "C9 vs. SEN",
+            channel: "VCT",
+            r1_start_s: 380,
+          }}
+          roundN={2}
+          roundOffsetS={95}
+          rounds={ROUNDS}
+          t={15}
+          playing={false}
+          speed={1}
+          seekRequest={{ roundN: 2, t: 15, nonce: 2, autoPlay: false }}
+          onSeekReplay={onSeekReplay}
+          onPlayingChange={jest.fn()}
+          onVideoClockChange={onVideoClockChange}
+        />
+      );
+      curTime = 489.4; // paused keyframe offset after seek (pre-seek curTime was 475)
+      await act(async () => {
+        jest.advanceTimersByTime(1150);
+      });
+      expect(onSeekReplay).not.toHaveBeenCalled();
+
+      // Local video file also enables videoClockActive=true
+      const fileInput = screen.getByLabelText(/local vod file/i);
+      fireEvent.change(fileInput, { target: { files: [new File(["v"], "m.mp4", { type: "video/mp4" })] } });
+      expect(onVideoClockChange).toHaveBeenLastCalledWith(true);
+    } finally {
+      delete ytWin.YT;
+      jest.useRealTimers();
+    }
+  });
+
+  it("does not destroy and re-attach YT.Player after 800ms when iframe onLoad finishes before YT API onReady", async () => {
+    jest.useFakeTimers();
+    const mockPlayer = {
+      seekTo: jest.fn(),
+      playVideo: jest.fn(),
+      pauseVideo: jest.fn(),
+      getCurrentTime: jest.fn(() => 262),
+      setPlaybackRate: jest.fn(),
+      getPlayerState: jest.fn(() => 2),
+      destroy: jest.fn(),
+    };
+    const ytWin = window as unknown as { YT?: { Player: jest.Mock } };
+    ytWin.YT = {
+      Player: jest.fn(() => mockPlayer), // onReady delayed past 800ms
+    };
+
+    try {
+      render(
+        <VodSyncPanel
+          seriesId="729749"
+          gameId="1"
+          vodMeta={{
+            url: "https://youtu.be/LN73fH5Keyg?t=262",
+            title: "EG vs C9",
+            channel: "VCT",
+          }}
+          roundN={1}
+          roundOffsetS={0}
+          rounds={ROUNDS}
+          t={0}
+          playing={false}
+          speed={1}
+          onSeekReplay={jest.fn()}
+          onPlayingChange={jest.fn()}
+        />
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const iframe = screen.getByTestId("vod-youtube-iframe");
+      expect(iframe).toHaveAttribute("src", expect.stringContaining("&start=262"));
+      fireEvent.load(iframe);
+      await act(async () => {
+        jest.advanceTimersByTime(1200);
+      });
+      expect(mockPlayer.destroy).not.toHaveBeenCalled();
+    } finally {
+      delete ytWin.YT;
+      jest.useRealTimers();
+    }
+  });
 });

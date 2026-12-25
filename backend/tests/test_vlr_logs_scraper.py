@@ -67,17 +67,61 @@ def test_build_replay_rounds_maps_events_to_kills_frames_and_spike():
     assert rnd["sides"] == {"T1": "attacker", "T2": "defender"}
     assert rnd["winner"] == "T2" and rnd["end"]["type"] == "defuse"
     (kill,) = rnd["kills"]
-    assert kill == {"t": 47.0, "kid": "21", "vid": "11", "ktid": "T2", "vtid": "T1", "weapon": None, "weapon_icon": None, "weapon_kind": None,
+    assert kill == {"t": 47.0, "ev": 0, "kid": "21", "vid": "11", "ktid": "T2", "vtid": "T1", "weapon": None, "weapon_icon": None, "weapon_kind": None,
                     "kx": 500, "ky": 650, "vx": 600, "vy": 700, "first": True}
     assert rnd["plant"] == {"t": 62.0, "pid": "12", "tid": "T1", "x": 620, "y": 730}
     assert [f["t"] for f in rnd["frames"]] == [47.0, 62.0, 90.0]
     assert rnd["frames"][0]["p"]["22"] == [300.0, 300.0]
-    assert [s["kind"] for s in rnd["spike"]] == ["plant", "defuse"]
+    assert [s["type"] for s in rnd["spike"]] == ["plant", "defuse"]
     alpha = next(p for p in rnd["players"] if p["name"] == "Alpha")
     assert alpha["weapons"] == ["vandal"] and alpha["money"] == 150 and alpha["tid"] == "T1"
     # facing 90 degrees -> pointing down the minimap (+y)
     aim = next(a for a in rnd["aims"] if a["pid"] == "11")
     assert abs(aim["dx"]) < 1e-9 and abs(aim["dy"] - 1) < 1e-9
+
+
+def test_build_replay_rounds_surfaces_ability_kills_in_casts():
+    parsed = {
+        "game_id": "1",
+        "map": "ascent",
+        "teams": ["Team A", "Team B"],
+        "rounds": [
+            {
+                "n": 3,
+                "data": {
+                    "atk": 1,
+                    "players": {"1": [1, "sova", "SovaP"], "2": [2, "jett", "JettP"]},
+                    "events": [
+                        {
+                            "t": "0:32",
+                            "type": "kill",
+                            "by": 1,
+                            "team": 1,
+                            "pos": [400, 500],
+                            "from": [200, 300],
+                            "vid": 2,
+                            "victim": "JettP",
+                            "locs": [[1, 200, 300, 45]],
+                        }
+                    ],
+                },
+                "outcome": {"winner_idx": 1, "winner_side": "attacker", "end_type": "elimination"},
+                "loadouts": {},
+                "feed": {0: {"source": "hunter's fury", "icon": "/img/vlr/game/abilities/huntersfury.png", "kind": "ability"}},
+            }
+        ],
+    }
+    (rnd,) = build_replay_rounds(parsed)
+    assert rnd["casts"] == [
+        {
+            "t": 32.0,
+            "pid": "1",
+            "ability": "hunter's fury",
+            "cat": "ability",
+            "x": 200.0,
+            "y": 300.0,
+        }
+    ]
 
 
 def test_apply_vlr_replay_switches_to_minimap_space_and_keeps_vod():
@@ -91,3 +135,85 @@ def test_apply_vlr_replay_switches_to_minimap_space_and_keeps_vod():
     assert out["vod"] == {"url": "https://youtu.be/abc"} and out["series_id"] == "demo"
     assert out["rounds"][0]["frames_hold"] is True and out["rounds"][0]["vod_start_s"] == 380.0
     assert out["source"]["vlr_match_id"] == "1"
+
+
+def test_build_replay_rounds_preserves_event_indices_on_same_second_and_boom():
+    same_sec = {
+        "game_id": "1",
+        "map": "haven",
+        "teams": ["Team A", "Team B"],
+        "rounds": [
+            {
+                "n": 14,
+                "data": {
+                    "atk": 1,
+                    "players": {"1": [1, "jett", "A1"], "2": [2, "omen", "B1"], "3": [2, "sova", "B2"]},
+                    "events": [
+                        {"t": "0:40", "type": "plant", "by": 1, "team": 1, "pos": [500, 500],
+                         "locs": [[1, 500, 500, 0], [2, 600, 600, 180], [3, 620, 620, 180]]},
+                        {"t": "1:26", "type": "kill", "by": 2, "team": 1, "pos": [505, 505], "from": [600, 600], "vid": 1, "victim": "A1",
+                         "locs": [[2, 600, 600, 180], [3, 620, 620, 180]]},
+                        {"t": "1:26", "type": "kill", "by": 1, "team": 2, "pos": [620, 620], "from": [500, 500], "vid": 3, "victim": "B2",
+                         "locs": [[2, 600, 600, 180]]},
+                    ],
+                    "boom": 1,
+                },
+                "outcome": {"winner_idx": 1, "winner_side": "attacker", "end_type": "detonation"},
+                "loadouts": {},
+                "feed": {},
+            }
+        ],
+    }
+    (rnd,) = build_replay_rounds(same_sec)
+    assert rnd["boom"] == 1
+    assert [f["ev"] for f in rnd["frames"]] == [0, 1, 2]
+    assert [e["idx"] for e in rnd["events"]] == [0, 1, 2]
+    assert [k["ev"] for k in rnd["kills"]] == [1, 2]
+    assert [s["type"] for s in rnd["spike"]] == ["plant", "explode"]
+    assert rnd["spike"][1]["t"] == 86.0
+
+
+def test_build_replay_rounds_emits_explode_when_boom_equals_events_len():
+    boom_at_end = {
+        "game_id": "1",
+        "map": "abyss",
+        "teams": ["Team A", "Team B"],
+        "rounds": [
+            {
+                "n": 16,
+                "data": {
+                    "atk": 1,
+                    "players": {"1": [1, "jett", "A1"], "2": [2, "omen", "B1"]},
+                    "events": [
+                        {"t": "0:32", "type": "plant", "by": 1, "team": 1, "pos": [400, 400],
+                         "locs": [[1, 400, 400, 0], [2, 600, 600, 180]]},
+                    ],
+                    "boom": 1,
+                },
+                "outcome": {"winner_idx": 1, "winner_side": "attacker", "end_type": "detonation"},
+                "loadouts": {},
+                "feed": {},
+            }
+        ],
+    }
+    (rnd,) = build_replay_rounds(boom_at_end)
+    assert rnd["spike"] == [
+        {"t": 32.0, "type": "plant", "pid": "1", "x": 400, "y": 400},
+        {"t": 77.0, "type": "explode", "pid": None, "x": 400, "y": 400},
+    ]
+
+
+def test_apply_vlr_replay_annotates_callouts_and_event_locations():
+    parsed = parse_logs_page(PAGE)
+    parsed.update({"vlr_match_id": "1", "url": "https://www.vlr.gg/1/?game=555&tab=logs"})
+    demo = {"series_id": "demo", "game_id": "1", "map": "haven", "teams": {"T1": "x", "T2": "y"},
+            "vod": {"url": "https://youtu.be/abc"}, "rounds": [{"n": 1, "vod_start_s": 380.0}]}
+    out = apply_vlr_replay(demo, parsed)
+    assert len(out["callouts"]) >= 12
+    rnd = out["rounds"][0]
+    assert rnd["kills"][0]["killer_loc"]
+    assert rnd["kills"][0]["victim_loc"]
+    assert rnd["events"][0]["loc"] and rnd["events"][0]["from_loc"]
+    assert rnd["spike"][0]["loc"] == rnd["spike"][0]["site"]
+    assert rnd["frames"][0]["locs"]
+

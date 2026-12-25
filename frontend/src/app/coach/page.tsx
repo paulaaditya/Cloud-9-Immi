@@ -87,7 +87,7 @@ export default function CoachDashboardPage() {
                 setCurrentRound(1);
               }}
               aria-current={active ? "true" : undefined}
-              className={`px-3 py-1 rounded-md text-sm font-semibold transition-colors ${
+              className={`px-3 py-1 rounded-md text-sm font-semibold transition-all duration-200 ease-out ${
                 active
                   ? "bg-white text-[#006296] shadow-sm ring-1 ring-sky-300"
                   : "text-slate-600 hover:bg-sky-100/80"
@@ -127,7 +127,7 @@ export default function CoachDashboardPage() {
           {tb.label}
           <span
             aria-hidden
-            className={`absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-[#00aeef] transition-transform duration-200 ${
+            className={`absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-[#00aeef] origin-left transition-transform duration-200 ease-out ${
               tab === tb.id ? "scale-x-100" : "scale-x-0"
             }`}
           />
@@ -165,44 +165,37 @@ export default function CoachDashboardPage() {
           </button>
         </div>
       ) : data ? (
-        <div className="flex-1 min-h-0 flex flex-col gap-3 p-3">
+        <div className="page-enter flex-1 min-h-0 flex flex-col gap-3 p-3">
           {tab === "replay" && (
             <div
               data-testid="vlr-replay-container"
-              className="flex-1 min-w-0 min-h-0 flex flex-col gap-3 overflow-hidden overflow-x-hidden"
+              className="page-enter flex-1 min-w-0 min-h-0 flex flex-col gap-3 overflow-hidden overflow-x-hidden"
             >
               {replayStatus === "matched" && gridReplay ? (
                 <VlrReplayViewer
                   rep={gridReplay}
+                  gameIndex={currentGameIndex}
                   externalRound={currentRound}
                   onRoundChange={setCurrentRound}
                   selectedPlayerId={selectedPlayerId}
                   onSelectPlayer={setSelectedPlayerId}
                   metaBanner={
-                    [
-                      gridReplay.teams_label,
-                      gridReplay.event,
-                      gridReplay.source?.provider === "grid"
-                        ? `2D replay: real ${gridReplay.matched_by ?? "GRID"} telemetry`
-                        : gridReplay.source?.provider === "vlr"
-                          ? "2D replay: vlr.gg"
-                          : undefined,
-                    ]
+                    [gridReplay.teams_label, gridReplay.event]
                       .filter(Boolean)
-                      .join(" · ") || undefined
+                      .join(" \u00b7 ") || undefined
                   }
                 />
               ) : replayStatus === "loading" ? (
                 <div
                   data-testid="vlr-replay-loading"
-                  className="flex-1 min-h-0 flex items-center justify-center rounded-xl border border-slate-800 bg-slate-950 text-sm text-slate-300"
+                  className="flex-1 min-h-0 flex items-center justify-center rounded-xl border border-slate-800 bg-[#0b1426] text-sm text-slate-300"
                 >
                   Loading 2D replay telemetry...
                 </div>
               ) : (
                 <div
                   data-testid="vlr-replay-empty"
-                  className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-950 p-6 text-center text-slate-300"
+                  className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 rounded-xl border border-slate-800 bg-[#0b1426] p-6 text-center text-slate-300"
                 >
                   <p className="text-sm font-semibold text-slate-100">
                     No 2D replay telemetry available for this map.
@@ -213,20 +206,18 @@ export default function CoachDashboardPage() {
           )}
 
           {tab === "players" && (
-            <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="page-enter flex-1 min-h-0 overflow-y-auto">
               <p data-testid="stats-source" className="mb-2 text-xs text-slate-500">
                 {board?.provider === "vlr" ? (
                   <>
-                    Real stats for this map from{" "}
+                    Stats for this map from{" "}
                     <a href={board.url} target="_blank" rel="noreferrer" className="font-semibold text-[#008cd4] hover:underline">
                       vlr.gg
                     </a>
                     .
                   </>
-                ) : board?.provider === "grid" ? (
-                  "Computed from GRID telemetry for this map. ADR and ACS count health damage only, so they run a little low."
                 ) : (
-                  "Stats for this map from vlr.gg."
+                  "Computed from GRID telemetry for this map (positions, economy, HP, spike, and abilities)."
                 )}
               </p>
               <MatchScoreboard

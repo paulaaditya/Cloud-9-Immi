@@ -65,13 +65,27 @@ class Settings(BaseSettings):
     def META_DIR(self) -> pathlib.Path:
         return self.DATA_DIR / "meta"
 
-    # Local model for the timeout advisor wording and match analyst. Leave LOCAL_MODEL_PATH empty to run offline.
-    # LOCAL_MODEL_PATH is a Hugging Face repo id or a local folder, e.g. Qwen/Qwen2.5-7B-Instruct or a finetuned
-    # checkpoint. Loaded directly via transformers + bitsandbytes (4bit/8bit) on GPU, or unquantized if empty.
+    # Local model backend for the timeout advisor wording and match analyst.
+    # Supported values: "ollama" (fast CUDA GGUF via Ollama HTTP API) or "transformers" (in-process bnb 4-bit/8-bit).
+    LOCAL_MODEL_BACKEND: str = "transformers"
+    LOCAL_OLLAMA_URL: str = "http://localhost:11434"
+    LOCAL_OLLAMA_MODEL: Optional[str] = "qwen3.5:9b"
+    LOCAL_OLLAMA_TIMEOUT: float = 120.0
+    LOCAL_OLLAMA_KEEP_ALIVE: str = "30m"
+    LOCAL_OLLAMA_THINK: bool = False
+    LOCAL_TEMPERATURE: float = 0.0
+
+    # Local transformers model path or Hub repo id (used when LOCAL_MODEL_BACKEND="transformers").
+    # Leave empty to run offline without loading weights.
     LOCAL_MODEL_PATH: Optional[str] = None
     LOCAL_MODEL_COMPRESSION: Optional[str] = "4bit"  # "4bit", "8bit" or empty/none for unquantized
     LOCAL_SHARDS_PATH: Optional[str] = None  # legacy AirLLM setting kept for .env compatibility
     LOCAL_MAX_NEW_TOKENS: int = 160
+
+    # Lightweight VCT analyst transcript RAG (zero-VRAM BM25 over curated/ingested principles).
+    ENABLE_TACTICAL_RAG: bool = True
+    TACTICAL_RAG_KB_PATH: str = "backend/data/vct_analyst_kb_distilled.jsonl"
+    TACTICAL_RAG_TOP_K: int = 2
 
 
 @lru_cache()

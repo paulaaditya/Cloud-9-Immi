@@ -120,7 +120,7 @@ function EventsExplorerInner() {
       .catch((err: unknown) => {
         if (!mounted) return;
         setEventsLoading(false);
-        setEventsError(err instanceof Error ? err.message : "Could not load tournaments from vlr.gg");
+        setEventsError(err instanceof Error ? err.message : "Could not load tournaments from GRID");
       });
     return () => {
       mounted = false;
@@ -166,7 +166,7 @@ function EventsExplorerInner() {
           count += 1;
         }
       }
-      counts.set(ev.event_id, count);
+      counts.set(ev.event_id, count || ev.match_count || 0);
     }
     return counts;
   }, [events, series]);
@@ -216,10 +216,10 @@ function EventsExplorerInner() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col c9-bg-ethereal text-slate-900">
+    <div className="min-h-[calc(100vh-3.5rem)] flex flex-col c9-bg-ethereal text-slate-900">
       <SiteHeader />
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5">
+      <main className="page-enter flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5">
         {selectedEventId ? (
           eventsLoading && !selectedEvent ? (
             <div className="glass-panel rounded-2xl p-8 text-center text-sm text-slate-600">
@@ -326,7 +326,7 @@ function EventsExplorerInner() {
               <section aria-label="Tournament matches" className="space-y-2.5">
                 {seriesLoading && series.length === 0 ? (
                   <div className="glass-panel rounded-2xl p-8 text-center text-sm text-slate-600">
-                    Loading matches from vlr.gg...
+                    Loading matches from GRID...
                   </div>
                 ) : seriesError && series.length === 0 ? (
                   <div className="glass-panel rounded-2xl p-8 text-center text-sm text-rose-700">
@@ -372,9 +372,21 @@ function EventsExplorerInner() {
                                   </span>
                                 )}
                               </span>
-                              {m.round && (
-                                <span className="block truncate text-xs text-slate-500 mt-0.5">
-                                  {m.round}
+                              {(m.round || (m.maps && m.maps.length > 0)) && (
+                                <span className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 mt-0.5">
+                                  {m.round && <span className="truncate">{m.round}</span>}
+                                  {m.maps && m.maps.length > 0 && (
+                                    <span className="inline-flex flex-wrap gap-1">
+                                      {m.maps.map((mp, idx) => (
+                                        <span
+                                          key={`${m.series_id}-map-${idx}`}
+                                          className="rounded bg-slate-100 border border-slate-200 px-1.5 py-0 text-[10px] font-semibold capitalize text-slate-600"
+                                        >
+                                          {mp}
+                                        </span>
+                                      ))}
+                                    </span>
+                                  )}
                                 </span>
                               )}
                             </span>
@@ -392,18 +404,10 @@ function EventsExplorerInner() {
           )
         ) : (
           <>
-            <header className="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div className="space-y-1">
-                <p className="text-[11px] font-bold uppercase tracking-widest text-[#008cd4]">
-                  VCT Tournament Archive
-                </p>
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">
-                  Events Explorer
-                </h1>
-                <p className="text-sm text-slate-600">
-                  Browse official VCT tournaments and drill into match replays in Coach.
-                </p>
-              </div>
+            <header className="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">
+                Events Explorer
+              </h1>
               <div className="flex items-center gap-3 shrink-0">
                 <div className="rounded-xl bg-white/90 border border-sky-200 px-3.5 py-2 text-right">
                   <div className="text-lg font-black tabular-nums text-[#006296]">
@@ -500,7 +504,7 @@ function EventsExplorerInner() {
 
             {eventsLoading && events.length === 0 ? (
               <div className="glass-panel rounded-2xl p-10 text-center text-sm text-slate-600">
-                Loading tournaments from vlr.gg...
+                Loading tournaments from GRID...
               </div>
             ) : eventsError && events.length === 0 ? (
               <div className="glass-panel rounded-2xl p-10 text-center text-sm text-rose-700">

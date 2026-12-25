@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import gsap from "gsap";
 import { LandingPage } from "./LandingPage";
 import { MatchCatalogProvider } from "./MatchCatalogProvider";
@@ -18,7 +18,7 @@ describe("LandingPage", () => {
     ) as jest.Mock;
   });
 
-  it("renders the persistent header and 3 alternating explainer sections with app screenshots", () => {
+  it("renders the persistent header and 3 alternating showcase sections with 4 ability bullets each", () => {
     render(
       <MatchCatalogProvider>
         <LandingPage />
@@ -35,6 +35,11 @@ describe("LandingPage", () => {
     expect(s2.dataset.layout).toBe("media-left");
     expect(s3.dataset.layout).toBe("text-left");
 
+    for (const section of [s1, s2, s3]) {
+      expect(within(section).getAllByRole("listitem")).toHaveLength(4);
+      expect(within(section).getAllByTestId("ability-bullet-icon")).toHaveLength(4);
+    }
+
     expect(screen.getByAltText(/cloud9 oracle tactical workspace/i)).toHaveAttribute(
       "src",
       "/screenshots/app-overview.png"
@@ -49,26 +54,29 @@ describe("LandingPage", () => {
     );
   });
 
-  it("opens match selector from hero Browse Matches button and links to Events and Coach", () => {
+  it("omits eyebrow badges, hero subtext, and coach buttons from the home page", () => {
     render(
       <MatchCatalogProvider>
         <LandingPage />
       </MatchCatalogProvider>
     );
-    fireEvent.click(screen.getByRole("button", { name: /browse matches/i }));
-    expect(screen.getByRole("dialog", { name: /vct matches/i })).toBeInTheDocument();
+
+    expect(screen.queryByText(/cloud9 oracle \/\/ vct tactical coaching/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/interactive 2d replays, synchronized broadcast vod review/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /open workspace/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /open coach/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^workspace$/i })).not.toBeInTheDocument();
+
+    const matchesLink = screen.getByRole("link", { name: /browse matches/i });
     const eventsLink = screen.getByRole("link", { name: /explore events/i });
-    const coachLink = screen.getByRole("link", { name: /open workspace/i });
+    expect(matchesLink).toHaveAttribute("href", "/matches");
     expect(eventsLink).toHaveAttribute("href", "/events");
-    expect(coachLink).toHaveAttribute("href", "/coach");
-    for (const link of [eventsLink, coachLink]) {
-      expect(link).toHaveClass(
-        "[&&]:hover:bg-sky-50",
-        "[&&]:hover:border-[#008cd4]",
-        "dark:[&&]:hover:bg-sky-50",
-        "dark:[&&]:hover:border-[#008cd4]"
-      );
-    }
+    expect(eventsLink).toHaveClass(
+      "[&&]:hover:bg-sky-50",
+      "[&&]:hover:border-[#008cd4]",
+      "dark:[&&]:hover:bg-sky-50",
+      "dark:[&&]:hover:border-[#008cd4]"
+    );
   });
 
   it("renders a clean dark HUD fallback frame if a screenshot fails to load", () => {
@@ -119,7 +127,6 @@ describe("LandingPage", () => {
       expect(screen.queryByAltText(/wingman ai coach assistant/i)).not.toBeInTheDocument();
       expect(screen.getByTestId("screenshot-fallback-ai-helper")).toBeInTheDocument();
       expect(screen.getByText(/\/screenshots\/ai-helper\.png/i)).toBeInTheDocument();
-      // Other images whose complete is false stay rendered
       expect(screen.getByAltText(/cloud9 oracle tactical workspace/i)).toBeInTheDocument();
     } finally {
       if (completeDescriptor) {

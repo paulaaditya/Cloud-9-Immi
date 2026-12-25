@@ -135,6 +135,9 @@ export interface FeaturedSeries {
   winner?: string | null;
   team1_score?: number | null;
   team2_score?: number | null;
+  maps?: string[];
+  has_replay?: boolean;
+  source?: string;
 }
 
 export interface RosterEntry {
@@ -206,6 +209,7 @@ export interface VctEvent {
   status: string;
   dates?: string;
   logo_url?: string | null;
+  match_count?: number;
 }
 
 /** One event's stats, straight from vlr.gg's event stats + agents pages. */

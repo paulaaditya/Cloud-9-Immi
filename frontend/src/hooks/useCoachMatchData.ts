@@ -37,6 +37,7 @@ export function useCoachMatchData(
   const [data, setData] = useState<CoachingReportResponse | null>(null);
   const [isReportLoading, setIsReportLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
   const [replayState, setReplayState] = useState<ReplayState>({
     key: requestKey,
     replay: null,
@@ -47,7 +48,6 @@ export function useCoachMatchData(
     async (signal?: AbortSignal) => {
       setIsReportLoading(true);
       setError(null);
-      setReplayState({ key: requestKey, replay: null, status: "loading" });
       if (!seriesId) return; // no match chosen yet (the match list is still loading)
 
       try {
@@ -64,22 +64,29 @@ export function useCoachMatchData(
         if (err instanceof Error && err.name === "AbortError") return;
         setError(err instanceof Error ? err.message : "Failed to load match data");
         setIsReportLoading(false);
-        setReplayState({ key: requestKey, replay: null, status: "unmatched" });
       }
     },
-    [seriesId, gameIndex, requestKey, setTotalRounds]
+    [seriesId, gameIndex, setTotalRounds]
   );
 
   useEffect(() => {
     const controller = new AbortController();
     void loadReport(controller.signal);
     return () => controller.abort();
-  }, [loadReport]);
+  }, [loadReport, reloadNonce]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setReplayState({ key: requestKey, replay: null, status: "loading" });
-    if (!seriesId) return () => controller.abort();
+    if (!seriesId) {
+      setReplayState({ key: requestKey, replay: null, status: "loading" });
+      return () => controller.abort();
+    }
+
+    setReplayState((prev) =>
+      prev.key === requestKey && prev.status === "matched" && reloadNonce === 0
+        ? prev
+        : { key: requestKey, replay: null, status: "loading" }
+    );
 
     fetchVlrReplay(seriesId, gameIndex + 1, controller.signal)
       .then((res) => {
@@ -97,11 +104,11 @@ export function useCoachMatchData(
       });
 
     return () => controller.abort();
-  }, [seriesId, gameIndex, requestKey]);
+  }, [seriesId, gameIndex, requestKey, reloadNonce]);
 
   const reloadReport = useCallback(() => {
-    void loadReport();
-  }, [loadReport]);
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   const isCurrentKey = replayState.key === requestKey;
 

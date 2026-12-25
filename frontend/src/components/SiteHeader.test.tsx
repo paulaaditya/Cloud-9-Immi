@@ -66,7 +66,7 @@ describe("SiteHeader", () => {
     }
   });
 
-  it("renders frosted header with Home, Matches, Events, and Stats navigation tabs", () => {
+  it("renders frosted header with Home, Matches, Events, and Stats navigation tabs and no Open Coach button", () => {
     render(
       <MatchCatalogProvider>
         <SiteHeader />
@@ -77,6 +77,7 @@ describe("SiteHeader", () => {
     expect(screen.getByRole("radio", { name: "Matches" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Events" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Stats" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /open coach/i })).not.toBeInTheDocument();
   });
 
   it("scrolls to top when Home is clicked on the landing page and routes home from subpages", () => {
@@ -164,14 +165,15 @@ describe("SiteHeader", () => {
     }
   });
 
-  it("opens GameSelectionTool when Matches is clicked and routes to /events and /stats", () => {
+  it("routes to /matches, /events, and /stats when tabs are clicked", () => {
     render(
       <MatchCatalogProvider>
         <SiteHeader />
       </MatchCatalogProvider>
     );
     fireEvent.click(screen.getByRole("radio", { name: "Matches" }));
-    expect(screen.getByRole("dialog", { name: /vct matches/i })).toBeInTheDocument();
+    expect(pushMock).toHaveBeenCalledWith("/matches");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("radio", { name: "Events" }));
     expect(pushMock).toHaveBeenCalledWith("/events");
@@ -180,7 +182,7 @@ describe("SiteHeader", () => {
     expect(pushMock).toHaveBeenCalledWith("/stats");
   });
 
-  it("re-opens GameSelectionTool when Matches tab is clicked while already on /coach", () => {
+  it("routes to /matches when Matches tab is clicked while already on /coach", () => {
     pathnameMock = "/coach";
     render(
       <MatchCatalogProvider>
@@ -189,15 +191,12 @@ describe("SiteHeader", () => {
     );
     expect(screen.getByRole("radio", { name: "Matches" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("radio", { name: "Matches" }));
-    expect(screen.getByRole("dialog", { name: /vct matches/i })).toBeInTheDocument();
+    expect(pushMock).toHaveBeenCalledWith("/matches");
+    expect(screen.queryByRole("button", { name: "Change Match" })).not.toBeInTheDocument();
   });
 
-  it("renders optional match selector and series score badge when showMatchControls is true", async () => {
+  it("renders series score badge without match swap dropdown when showMatchControls is true", () => {
     pathnameMock = "/coach";
-    global.fetch = jest.fn(() =>
-      Promise.resolve({ ok: true, json: () => Promise.resolve(MOCK_SERIES) } as Response)
-    ) as jest.Mock;
-
     render(
       <SiteHeader
         showMatchControls
@@ -205,11 +204,18 @@ describe("SiteHeader", () => {
       />
     );
 
-    expect(screen.getByRole("button", { name: "Change Match" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change Match" })).not.toBeInTheDocument();
     expect(screen.getByTestId("series-score")).toHaveTextContent(/NRG\s*2\s*[–-]\s*1\s*Cloud9/);
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Change Match" })).toHaveTextContent("NRG vs Cloud9");
-    });
+  });
+
+  it("renders only one header when a global header is mounted in MatchCatalogProvider", () => {
+    render(
+      <MatchCatalogProvider hasGlobalHeader>
+        <SiteHeader isGlobal />
+        <SiteHeader />
+      </MatchCatalogProvider>
+    );
+    expect(screen.getAllByRole("banner")).toHaveLength(1);
   });
 
   it("selects the newest Cloud9 match automatically when selectedSeriesId is empty", async () => {

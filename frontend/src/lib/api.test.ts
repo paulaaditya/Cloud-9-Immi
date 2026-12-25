@@ -1,4 +1,4 @@
-import { fetchFeaturedSeries, fetchCoachingReport, fetchEvents } from "./api";
+import { fetchFeaturedSeries, fetchCoachingReport, fetchEvents, streamChatMessage } from "./api";
 
 describe("API Service Client", () => {
   beforeEach(() => {
@@ -26,7 +26,7 @@ describe("API Service Client", () => {
     );
   });
 
-  it("fetches coaching report from /api/v1/vlr/match/{id}/coaching-report", async () => {
+  it("fetches coaching report from /api/v1/series/{id}/coaching-report", async () => {
     const mockReport = {
       series_id: "475898",
       team1_name: "Cloud9",
@@ -41,7 +41,7 @@ describe("API Service Client", () => {
     const result = await fetchCoachingReport("475898", 1);
     expect(result).toEqual(mockReport);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/api/v1/vlr/match/475898/coaching-report?game_id=1",
+      "http://localhost:8000/api/v1/series/475898/coaching-report?game_index=0",
       expect.any(Object)
     );
   });
@@ -83,5 +83,61 @@ describe("API Service Client", () => {
       Promise.resolve({ ok: false, status: 502, statusText: "Bad Gateway" } as Response)
     ) as jest.Mock;
     await expect(fetchEvents()).rejects.toThrow(/failed to fetch events: 502 bad gateway/i);
+  });
+
+  it("streamChatMessage parses SSE token and done events incrementally", async () => {
+    const sseText =
+      'data: {"type":"token","text":"Hold "}\n\n' +
+      'data: {"type":"token","text":"A Main."}\n\n' +
+      'data: {"type":"done","available":true,"model":"qwen3.5:9b","text":"Hold A Main."}\n\n';
+    const bytes = Uint8Array.from(Buffer.from(sseText, "utf-8"));
+    let readCount = 0;
+    const reader = {
+      read: jest.fn(async () => {
+        if (readCount === 0) {
+          readCount += 1;
+          return { done: false, value: bytes };
+        }
+        return { done: true, value: undefined };
+      }),
+    };
+
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      headers: { get: (k: string) => (k.toLowerCase() === "content-type" ? "text/event-stream" : null) },
+      body: { getReader: () => reader },
+    } as unknown as Response);
+
+    const tokens: string[] = [];
+    const reply = await streamChatMessage("Why?", "475898", 0, null, {
+      history: [{ role: "user", text: "Prior question" }],
+      onToken: (t) => tokens.push(t),
+    });
+
+    expect(tokens).toEqual(["Hold ", "A Main."]);
+    expect(reply).toBe("Hold A Main.");
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toContain("/api/v1/chat/stream");
+    expect(JSON.parse(init.body)).toMatchObject({
+      message: "Why?",
+      series_id: "475898",
+      game_index: 0,
+      history: [{ role: "user", text: "Prior question" }],
+    });
+  });
+
+  it("streamChatMessage falls back to JSON response when SSE is not returned", async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      headers: { get: () => "application/json" },
+      json: async () => ({ reply: "Non-streaming reply." }),
+    } as unknown as Response);
+
+    const tokens: string[] = [];
+    const reply = await streamChatMessage("Hi", "475898", 0, null, {
+      onToken: (t) => tokens.push(t),
+    });
+    expect(reply).toBe("Non-streaming reply.");
+    expect(tokens).toEqual(["Non-streaming reply."]);
   });
 });

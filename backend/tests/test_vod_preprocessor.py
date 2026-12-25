@@ -303,3 +303,68 @@ def test_run_vod_preprocessing_force_ignores_cache(tmp_path):
             )
         mock_extract.assert_called_once()
     assert result["minimap_windows"] == []
+
+
+def test_save_and_load_vod_analysis_preserves_youtube_url(tmp_path):
+    analysis: VodAnalysis = {
+        "youtube_url": "https://youtu.be/LN73fH5Keyg?t=2681",
+        "r1_start_s": 2681.0,
+        "round_nudges": {},
+        "minimap_windows": [],
+        "round_timestamps": [{"round_n": 1, "vod_start_s": 2681.0, "vod_buy_end_s": 2681.0, "vod_end_s": 2740.0}],
+    }
+    with patch("src.vod.preprocessor.cache_dir", return_value=tmp_path):
+        save_vod_analysis("729749", "haven", analysis)
+        loaded = load_vod_analysis("729749", "haven")
+    assert loaded is not None
+    assert loaded.get("youtube_url") == "https://youtu.be/LN73fH5Keyg?t=2681"
+
+
+def test_extract_frames_from_youtube_respects_start_end_window():
+    from src.vod.preprocessor import extract_frames_from_youtube
+
+    seen_seeks: list[float] = []
+
+    class FakeStream:
+        time_base = 1.0
+
+    class FakeFrame:
+        def __init__(self, ts: float):
+            self.pts = ts
+
+        def to_ndarray(self, format: str = "rgb24"):
+            return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    class FakeContainer:
+        def __init__(self):
+            self._last_ts = 0.0
+            self.streams = type("S", (), {"video": [FakeStream()]})()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def seek(self, offset: int, stream=None, backward=True, any_frame=False):
+            self._last_ts = float(offset)
+            seen_seeks.append(self._last_ts)
+
+        def decode(self, vs):
+            yield FakeFrame(self._last_ts)
+
+    fake_info = {"url": "https://cdn.example/video.mp4", "filesize": 1000, "duration": 9000.0, "http_headers": {}}
+    with patch("src.vod.preprocessor._resolve_youtube_format", return_value=fake_info), \
+         patch("src.vod.preprocessor._HttpRangeReader", return_value=object()), \
+         patch("av.open", side_effect=lambda *a, **kw: FakeContainer()):
+        out = extract_frames_from_youtube(
+            "https://youtu.be/LN73fH5Keyg?t=2681",
+            sample_fps=0.2,
+            crop_region="top_center",
+            workers=1,
+            start_s=2680.0,
+            end_s=2695.0,
+        )
+
+    assert seen_seeks == [2680.0, 2685.0, 2690.0, 2695.0]
+    assert [ts for ts, _ in out] == [2680.0, 2685.0, 2690.0, 2695.0]

@@ -76,7 +76,8 @@ body {
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(0, 140, 212, 0.18);
   box-shadow: 0 4px 18px 0 rgba(0, 140, 212, 0.08), inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
-  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+  will-change: transform;
 }
 
 .glass-card:hover {
@@ -243,29 +244,49 @@ input[type="range"].vlr-scrubber::-moz-range-thumb {
 .ai-typing > span:nth-child(2) { animation-delay: 0.15s; }
 .ai-typing > span:nth-child(3) { animation-delay: 0.3s; }
 
-/* Faint sky glow on the dark replay surface */
+/* Darker slate-navy replay surface contrasting softly against the light UI */
 .vlr-surface {
-  background-image: radial-gradient(ellipse 80% 50% at 50% 0%, rgba(56, 189, 248, 0.32), transparent 70%),
-    radial-gradient(ellipse 60% 40% at 50% 100%, rgba(14, 165, 233, 0.24), transparent 70%), linear-gradient(180deg, rgba(8, 47, 73, 0.6), rgba(2, 6, 23, 0) 55%);
+  background-color: #0b1426;
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% 0%, rgba(15, 23, 42, 0.55), transparent 72%),
+    linear-gradient(180deg, rgba(2, 6, 23, 0.45), rgba(2, 6, 23, 0.88) 100%);
+}
+
+/* Persistent header GPU layer + smooth badge/sidebar transitions */
+.header-composited {
+  transform: translateZ(0);
+  will-change: transform;
+}
+@keyframes badge-fade-in {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.header-badge-enter {
+  animation: badge-fade-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ai-sidebar-shell {
+  transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width;
+}
+.ai-sidebar-panel {
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+/* Fluid page and view transitions */
+@keyframes page-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.page-enter {
+  animation: page-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ai-sidebar-enter, .ai-msg-in, .ai-pulse-dot, .ai-typing > span { animation: none; }
+  .ai-sidebar-enter, .ai-msg-in, .ai-pulse-dot, .ai-typing > span, .page-enter, .header-badge-enter { animation: none; }
+  .ai-sidebar-shell, .ai-sidebar-panel, .glass-card { transition: none; }
   .ai-chip:hover:not(:disabled) { transform: none; }
-}
-
-/* Replay + VOD pair: equal widths, centred together in the stage */
-.vlr-stage-pair > .vlr-pair-cell {
-  width: min(100cqw, calc((100cqh - 0.75rem) / 2));
-}
-.vlr-stage-pair > .vlr-pair-cell:first-child {
-  aspect-ratio: 1 / 1;
-}
-@media (min-width: 768px) {
-  .vlr-stage-pair > .vlr-pair-cell {
-    width: min(calc((100cqw - 0.75rem) / 2), 100cqh);
-    max-height: 100cqh;
-  }
 }
 
 /* In-game style kill feed rows */

@@ -97,6 +97,80 @@ describe("AiSidebar", () => {
       },
     });
   });
+
+  it("forwards activeReplayContext when no pinnedMoment is set", async () => {
+    useCoachStore.setState({
+      activeReplayContext: {
+        gridSeriesId: "729749",
+        gridGameId: "1",
+        roundNumber: 6,
+        replayT: 28,
+        vodT: 612,
+      },
+      pinnedMoment: null,
+    });
+
+    render(<AiSidebar />);
+    const input = screen.getByRole("textbox", { name: /ask the coach/i });
+    fireEvent.change(input, { target: { value: "What happened right now?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByText("OXY carries the tax.")).toBeInTheDocument());
+
+    const [, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(JSON.parse(init.body)).toMatchObject({
+      round_number: 6,
+      replay_t: 28,
+      vod_t: 612,
+    });
+  });
+
+  it("streams tokens into the assistant bubble and sends prior messages as history", async () => {
+    useCoachStore.setState({
+      chatMessages: [
+        { role: "user", text: "Why did we lose R4?" },
+        { role: "assistant", text: "OXY died untraded on A." },
+      ],
+    });
+    const sseText =
+      'data: {"type":"token","text":"Pair "}\n\n' +
+      'data: {"type":"token","text":"Xeppaa with him."}\n\n' +
+      'data: {"type":"done","available":true,"model":"qwen3.5:9b","text":"Pair Xeppaa with him."}\n\n';
+    const bytes = Uint8Array.from(Buffer.from(sseText, "utf-8"));
+    let idx = 0;
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: (k: string) => (k.toLowerCase() === "content-type" ? "text/event-stream" : null) },
+        body: {
+          getReader: () => ({
+            read: async () => {
+              if (idx === 0) {
+                idx += 1;
+                return { done: false, value: bytes };
+              }
+              return { done: true, value: undefined };
+            },
+          }),
+        },
+      } as unknown as Response)
+    ) as jest.Mock;
+
+    render(<AiSidebar />);
+    const input = screen.getByRole("textbox", { name: /ask the coach/i });
+    fireEvent.change(input, { target: { value: "Who should trade?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(screen.getByText("Pair Xeppaa with him.")).toBeInTheDocument());
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toContain("/api/v1/chat/stream");
+    expect(JSON.parse(init.body)).toMatchObject({
+      message: "Who should trade?",
+      history: [
+        { role: "user", text: "Why did we lose R4?" },
+        { role: "assistant", text: "OXY died untraded on A." },
+      ],
+    });
+  });
 });
 
 describe("AiSidebar history and collapse", () => {

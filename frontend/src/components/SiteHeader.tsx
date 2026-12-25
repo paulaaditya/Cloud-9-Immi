@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useRef } from "react";
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCoachStore } from "../store/coachStore";
 import { Cloud9Logo } from "./Cloud9Logo";
@@ -19,6 +18,7 @@ export interface SeriesScore {
 export interface SiteHeaderProps {
   showMatchControls?: boolean;
   seriesScore?: SeriesScore;
+  isGlobal?: boolean;
 }
 
 type NavTab = "home" | "matches" | "events" | "stats";
@@ -37,25 +37,25 @@ const LABEL_TO_TAB: Record<string, NavTab> = {
   Stats: "stats",
 };
 
-function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderProps) {
+function SiteHeaderInner({ showMatchControls = false, seriesScore, isGlobal = false }: SiteHeaderProps) {
   const pathname = usePathname() ?? "/";
   const router = useRouter();
   const selectedSeriesId = useCoachStore((s) => s.selectedSeriesId);
-  const { series, seriesLoading, isPickerOpen, openPicker, closePicker } = useMatchCatalog();
+  const { series, hasGlobalHeader, headerSeriesScore } = useMatchCatalog();
   const lastChangedTabRef = useRef<NavTab | null>(null);
 
-  const activeTab: NavTab = isPickerOpen
-    ? "matches"
-    : pathname.startsWith("/events")
-      ? "events"
-      : pathname.startsWith("/stats")
-        ? "stats"
-        : pathname.startsWith("/coach")
-          ? "matches"
-          : "home";
+  const effectiveShowMatchControls = isGlobal ? pathname.startsWith("/coach") : showMatchControls;
+  const effectiveSeriesScore = isGlobal ? headerSeriesScore : seriesScore;
+
+  const activeTab: NavTab = pathname.startsWith("/events")
+    ? "events"
+    : pathname.startsWith("/stats")
+      ? "stats"
+      : pathname.startsWith("/matches") || pathname.startsWith("/coach")
+        ? "matches"
+        : "home";
 
   const scrollHomeOrRoute = useCallback(() => {
-    closePicker();
     if (pathname === "/") {
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const behavior: ScrollBehavior = reduced ? "auto" : "smooth";
@@ -65,23 +65,21 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
     } else {
       router.push("/");
     }
-  }, [closePicker, pathname, router]);
+  }, [pathname, router]);
 
   const handleTabAction = useCallback(
     (tab: NavTab) => {
       if (tab === "home") {
         scrollHomeOrRoute();
       } else if (tab === "matches") {
-        openPicker();
+        router.push("/matches");
       } else if (tab === "events") {
-        closePicker();
         router.push("/events");
       } else if (tab === "stats") {
-        closePicker();
         router.push("/stats");
       }
     },
-    [closePicker, openPicker, router, scrollHomeOrRoute]
+    [router, scrollHomeOrRoute]
   );
 
   const handleValueChange = useCallback(
@@ -114,12 +112,11 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
   );
 
   const current = series.find((s) => s.series_id === selectedSeriesId);
-  const currentTeams = current?.teams || (seriesLoading ? "Loading matches..." : "Select match");
   const catalogMaps = /^\s*(\d+)\s*[-:\u2013]\s*(\d+)\s*$/.exec(current?.score ?? "");
-  const t1Name = current?.team1_name ?? current?.team1 ?? seriesScore?.team1;
-  const t2Name = current?.team2_name ?? current?.team2 ?? seriesScore?.team2;
+  const t1Name = current?.team1_name ?? current?.team1 ?? effectiveSeriesScore?.team1;
+  const t2Name = current?.team2_name ?? current?.team2 ?? effectiveSeriesScore?.team2;
   const shownScore: SeriesScore | undefined =
-    seriesScore ??
+    effectiveSeriesScore ??
     (catalogMaps && t1Name && t2Name
       ? {
           team1: t1Name,
@@ -129,8 +126,12 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
         }
       : undefined);
 
+  if (hasGlobalHeader && !isGlobal) {
+    return null;
+  }
+
   return (
-    <header className="sticky top-0 z-40 flex-shrink-0 border-b border-sky-300/70 bg-white/70 backdrop-blur-xl px-2 sm:px-4 h-14 flex items-center gap-2 sm:gap-4 shadow-[0_8px_28px_rgba(0,140,212,0.10)]">
+    <header className="header-composited sticky top-0 z-40 flex-shrink-0 border-b border-sky-300/70 bg-white/75 backdrop-blur-xl px-2 sm:px-4 h-14 flex items-center gap-2 sm:gap-4 shadow-[0_8px_28px_rgba(0,140,212,0.10)]">
       <span
         aria-hidden
         className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-[#00aeef] to-transparent opacity-90"
@@ -140,7 +141,7 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
         type="button"
         onClick={scrollHomeOrRoute}
         aria-label="Cloud9 Oracle home"
-        className="flex items-center gap-2 shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#008cd4]"
+        className="flex items-center gap-2 shrink-0 rounded-md transition-opacity duration-200 hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#008cd4]"
       >
         <Cloud9Logo size={30} glow={false} showWatermark={false} />
         <span className="hidden sm:inline text-sm font-black tracking-tight text-slate-900">
@@ -148,7 +149,7 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
         </span>
       </button>
 
-      <nav aria-label="Primary navigation" onClickCapture={handleNavClick} className="min-w-0 overflow-x-auto">
+      <nav aria-label="Primary navigation" onClickCapture={handleNavClick} className="min-w-0 overflow-visible">
         <GlassTabs<NavTab>
           aria-label="Site navigation"
           size="sm"
@@ -160,56 +161,25 @@ function SiteHeaderInner({ showMatchControls = false, seriesScore }: SiteHeaderP
         />
       </nav>
 
-      <div className="ml-auto hidden sm:flex items-center gap-2 min-w-0">
-        {showMatchControls ? (
-          <>
-            <button
-              type="button"
-              aria-label="Change Match"
-              onClick={openPicker}
-              className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-md border border-sky-300 bg-white/80 hover:border-[#008cd4] hover:bg-sky-100 text-sm font-semibold text-slate-900 max-w-[260px] transition-colors"
-            >
-              <span className="truncate">{currentTeams}</span>
-              <svg
-                aria-hidden="true"
-                className="w-3.5 h-3.5 shrink-0 text-sky-600"
-                viewBox="0 0 16 16"
-                fill="currentColor"
-              >
-                <path d="M4.22 6.22a.75.75 0 0 1 1.06 0L8 8.94l2.72-2.72a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L4.22 7.28a.75.75 0 0 1 0-1.06Z" />
-              </svg>
-            </button>
-
-            {shownScore && (
-              <div
-                data-testid="series-score"
-                aria-label={`Series score ${shownScore.team1} ${shownScore.team1Maps}, ${shownScore.team2} ${shownScore.team2Maps}`}
-                className="hidden md:flex items-center gap-2 rounded-md border border-sky-300 bg-white/90 px-2.5 py-1 text-sm font-bold shadow-sm shadow-sky-300/50 shrink-0"
-              >
-                <span className="hidden md:inline max-w-[120px] truncate text-slate-700">
-                  {shownScore.team1}
-                </span>
-                <span className="tabular-nums font-black text-[#006296]">
-                  {shownScore.team1Maps} {"\u2013"} {shownScore.team2Maps}
-                </span>
-                <span className="hidden md:inline max-w-[120px] truncate text-slate-700">
-                  {shownScore.team2}
-                </span>
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-sky-600">
-                  maps
-                </span>
-              </div>
-            )}
-          </>
-        ) : (
-          <Link
-            href="/coach"
-            className="hidden sm:inline-flex items-center rounded-md border border-sky-300/90 bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#006296] hover:bg-[#008cd4] hover:border-[#008cd4] hover:text-white transition-colors"
+      {effectiveShowMatchControls && shownScore && (
+        <div className="header-badge-enter ml-auto hidden md:flex items-center gap-2 min-w-0">
+          <div
+            data-testid="series-score"
+            aria-label={`Series score ${shownScore.team1} ${shownScore.team1Maps}, ${shownScore.team2} ${shownScore.team2Maps}`}
+            className="flex items-center gap-2 rounded-md border border-sky-300 bg-white/90 px-2.5 py-1 text-sm font-bold shadow-sm shadow-sky-300/50 shrink-0"
           >
-            Open Coach
-          </Link>
-        )}
-      </div>
+            <span className="max-w-[120px] truncate text-slate-700">
+              {shownScore.team1}
+            </span>
+            <span className="tabular-nums font-black text-[#006296]">
+              {shownScore.team1Maps} {"\u2013"} {shownScore.team2Maps}
+            </span>
+            <span className="max-w-[120px] truncate text-slate-700">
+              {shownScore.team2}
+            </span>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

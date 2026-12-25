@@ -1,12 +1,15 @@
 import {
   activeCastsAt,
   aspectSafeToPixel,
+  buildRoundFeedEvents,
   clock,
   dotsAt,
+  eventIndexAtTime,
   minimapToPixel,
   normalise,
   playerStatusAt,
   positionAt,
+  snapshotStateAtEvent,
   spikeStateAt,
   trailAt,
 } from "./replayMath";
@@ -142,7 +145,105 @@ describe("vlr.gg 2D Replay (minimap space, event snapshots)", () => {
   });
 
   it("falls back to a straight 1024 -> image scale for unfitted maps", () => {
-    expect(minimapToPixel("icebox", 256, 768, 760, 760, 1)).toEqual([190, 570]);
+    expect(minimapToPixel("unknown_map", 256, 768, 760, 760, 1)).toEqual([190, 570]);
+  });
+
+  it("applies fitted transforms for corrode, fracture, icebox, and summit", () => {
+    // corrode has orient 6 (swap axes + flip v)
+    const [cx, cy] = minimapToPixel("corrode", 1024, 0, 1000, 1000, 1);
+    expect(cx).toBeLessThan(10);
+    expect(cy).toBeLessThan(10);
+
+    // fracture has sx=1.074, ox=-0.004
+    const [fx] = minimapToPixel("fracture", 512, 512, 1000, 1000, 1);
+    expect(fx).toBeCloseTo((0.5 * 1.074 - 0.004) * 1000, 1);
+  });
+
+  it("handles spike events emitted with kind instead of type (vlr.gg logs_scraper format)", () => {
+    const vlrRound = {
+      n: 6,
+      sides: { T1: "attacker", T2: "defender" },
+      winner: "T2",
+      end: { type: "elimination", inferred: false },
+      duration: 76,
+      plant: { t: 28, pid: "p1", tid: "T1", x: 973.8, y: 438.8 },
+      players: [],
+      kills: [],
+      casts: [],
+      frames: [],
+      shots: [],
+      aims: [],
+      spike: [{ t: 28, kind: "plant", pid: "p1", x: 973.8, y: 438.8 }],
+    } as unknown as ReplayRound;
+
+    const st = spikeStateAt(vlrRound, 35);
+    expect(st.state).toBe("planted");
+    expect(st.xy).toEqual([973.8, 438.8]);
+    expect(st.plantRemaining).toBeCloseTo(38, 2);
+  });
+
+  it("builds chronological kill/plant/defuse feed and renders discrete snapshots without duplicate-t collisions", () => {
+    const vlrRound = {
+      n: 14,
+      sides: { T1: "attacker", T2: "defender" },
+      winner: "T1",
+      end: { type: "detonation", inferred: false },
+      duration: 86,
+      boom: 1,
+      plant: { t: 40, pid: "p1", tid: "T1", x: 500, y: 500 },
+      players: [
+        { id: "p1", name: "A1", tid: "T1", side: "attacker", agent: "jett", loadout: null, money: null, weapons: [], op: false },
+        { id: "p2", name: "B1", tid: "T2", side: "defender", agent: "omen", loadout: null, money: null, weapons: [], op: false },
+        { id: "p3", name: "B2", tid: "T2", side: "defender", agent: "sova", loadout: null, money: null, weapons: [], op: false },
+      ],
+      kills: [
+        { t: 86, ev: 1, kid: "p2", vid: "p1", ktid: "T2", vtid: "T1", weapon: "vandal", kx: 600, ky: 600, vx: 505, vy: 505, first: true },
+        { t: 86, ev: 2, kid: "p1", vid: "p3", ktid: "T1", vtid: "T2", weapon: "vandal", kx: 500, ky: 500, vx: 620, vy: 620, first: false },
+      ],
+      events: [
+        { idx: 0, t: 40, type: "plant", by: "p1", ktid: "T1", x: 500, y: 500 },
+        { idx: 1, t: 86, type: "kill", by: "p2", vid: "p1", ktid: "T2", vtid: "T1", weapon: "vandal", kx: 600, ky: 600, vx: 505, vy: 505 },
+        { idx: 2, t: 86, type: "kill", by: "p1", vid: "p3", ktid: "T1", vtid: "T2", weapon: "vandal", kx: 500, ky: 500, vx: 620, vy: 620 },
+      ],
+      casts: [],
+      frames: [
+        { t: 40, ev: 0, p: { p1: [500, 500], p2: [600, 600], p3: [620, 620] } },
+        { t: 86, ev: 1, p: { p2: [600, 600], p3: [620, 620] } },
+        { t: 86, ev: 2, p: { p2: [605, 605] } },
+      ],
+      shots: [],
+      aims: [
+        { t: 40, ev: 0, pid: "p1", dx: 1, dy: 0 },
+        { t: 86, ev: 1, pid: "p2", dx: -1, dy: 0 },
+        { t: 86, ev: 2, pid: "p2", dx: 0, dy: 1 },
+      ],
+    } as unknown as ReplayRound;
+
+    const feed = buildRoundFeedEvents(vlrRound);
+    expect(feed.map((e) => [e.idx, e.type, e.t])).toEqual([
+      [0, "plant", 40],
+      [1, "kill", 86],
+      [2, "kill", 86],
+    ]);
+    expect(eventIndexAtTime(vlrRound, 0)).toBe(0);
+    expect(eventIndexAtTime(vlrRound, 86)).toBe(2);
+
+    const s0 = snapshotStateAtEvent(vlrRound, 0);
+    expect(s0.spike).toMatchObject({ state: "planted", ghosted: false });
+    expect(s0.living.find((l) => l.id === "p1")?.isActor).toBe(true);
+
+    // At ev 1 (boom=1): spike is ghosted/exploded, only ev=1 aim (dx:-1,dy:0) is attached, p1 is currentVictim
+    const s1 = snapshotStateAtEvent(vlrRound, 1);
+    expect(s1.spike.ghosted).toBe(true);
+    expect(s1.currentVictim).toMatchObject({ id: "p1", xy: [505, 505] });
+    expect(s1.living.find((l) => l.id === "p2")?.aim).toEqual({ dx: -1, dy: 0 });
+    expect(s1.priorDeaths).toEqual([]);
+
+    // At ev 2: p1 becomes priorDeath ghost X, p3 becomes currentVictim
+    const s2 = snapshotStateAtEvent(vlrRound, 2);
+    expect(s2.priorDeaths).toEqual([{ id: "p1", xy: [505, 505], tid: "T1" }]);
+    expect(s2.currentVictim).toMatchObject({ id: "p3", xy: [620, 620] });
+    expect(s2.living.find((l) => l.id === "p2")?.aim).toEqual({ dx: 0, dy: 1 });
   });
 
   it("holds each event snapshot until the next event instead of interpolating", () => {

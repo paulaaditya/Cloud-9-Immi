@@ -377,7 +377,7 @@ Total automated tests passing across the codebase: **156 tests**.
 
 ## 6. Invariant Rules and Compliance for Agents
 
-Every agent modifying this codebase must adhere strictly to the following five invariant rules:
+Every agent modifying this codebase must adhere strictly to the following six invariant rules:
 
 1. **Rule 1: No Emojis Under Any Circumstances.**
    Do not add emojis to documentation, source code, comments, commit messages, terminal logs, UI elements, or test assertions. Keep all output professional and plain-text.
@@ -390,6 +390,8 @@ Every agent modifying this codebase must adhere strictly to the following five i
    - Frontend: Strict TypeScript mode is enforced. Do not use `any` unless strictly bridging dynamic external third-party events; define explicit interfaces in `types/api.ts`.
 5. **Rule 5: Working Directory Context.**
    Git repository operations (`git status`, `git add`, `git commit`) must be run from inside `c9-oracle` directory (`c:\Users\adity\OneDrive\Desktop\Desktop\College\c9 Hackathon\c9-oracle`), not the workspace root.
+6. **Rule 6: Never Start or Restart Servers Unless Explicitly Requested.**
+   Do not start, stop, or restart any server or background daemon (`uvicorn`, `npm run dev`, `next dev`, or any background service) unless explicitly instructed by the user. Never auto-start or restart servers after code edits, server restart notices, or before browser tests without explicit user permission.
 
 ---
 
@@ -532,3 +534,4 @@ Before opening a pull request or handing off:
 - [ ] No emojis introduced anywhere in markdown, code, comments, or UI.
 - [ ] No `.zst`, `.jsonl`, or raw telemetry data files tracked by git.
 - [ ] Pydantic models and TypeScript interfaces remain strictly synchronized.
+- [ ] No servers (`uvicorn`, `npm run dev`, `next dev`, or background daemons) started or restarted unless explicitly requested by the user.

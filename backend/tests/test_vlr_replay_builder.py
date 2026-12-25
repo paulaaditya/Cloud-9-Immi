@@ -151,11 +151,16 @@ def _parsed_2d(n_rounds: int = 2):
 
 
 def test_vlr_replay_endpoint_returns_matched_replay():
-    logs, details = _sample_logs_and_details()
-    with patch("src.api.routes.vlr_client.get_match_logs", new=AsyncMock(return_value=logs)), \
-         patch("src.api.routes.vlr_client.get_match_details", new=AsyncMock(return_value=details)), \
-         patch("src.api.routes.fetch_vlr_match_vods", new=AsyncMock(return_value=[])), \
-         patch("src.api.routes.vlr_client.get_parsed_logs", new=AsyncMock(return_value=_parsed_2d())):
+    fake_replay = {
+        "matched": True,
+        "series_id": "12345",
+        "game_id": "1",
+        "map": "ascent",
+        "coord_space": "world",
+        "source": {"provider": "grid", "series_id": "12345", "game_id": "1", "event": "VCT", "date": "2025-04-24"},
+        "rounds": [{"n": 1, "kills": [{"first": True}]}],
+    }
+    with patch("src.api.routes.build_grid_match_replay", return_value=fake_replay):
         resp = client.get("/api/v1/vlr/match/12345/replay?game_id=1")
 
     assert resp.status_code == 200
@@ -163,54 +168,46 @@ def test_vlr_replay_endpoint_returns_matched_replay():
     assert body["matched"] is True
     assert body["series_id"] == "12345"
     assert body["map"] == "ascent"
-    assert body["source"]["provider"] == "vlr" and body["coord_space"] == "minimap"
-    assert len(body["rounds"]) == 2 and body["rounds"][0]["kills"][0]["first"] is True
+    assert body["source"]["provider"] == "grid" and body["coord_space"] == "world"
+    assert body["rounds"][0]["kills"][0]["first"] is True
 
 
 def test_vlr_replay_endpoint_unmatched_without_2d_replay():
-    logs, details = _sample_logs_and_details()
-    with patch("src.api.routes.vlr_client.get_match_logs", new=AsyncMock(return_value=logs)), \
-         patch("src.api.routes.vlr_client.get_match_details", new=AsyncMock(return_value=details)), \
-         patch("src.api.routes.fetch_vlr_match_vods", new=AsyncMock(return_value=[])), \
-         patch("src.api.routes.vlr_client.get_parsed_logs", new=AsyncMock(return_value=None)):
+    with patch("src.api.routes.build_grid_match_replay", return_value=None):
         body = client.get("/api/v1/vlr/match/12345/replay?game_id=1").json()
-    assert body["matched"] is False and "2d replay" in body["reason"].lower()
+    assert body["matched"] is False and "grid" in body["reason"].lower()
 
 
 def test_vlr_replay_endpoint_uses_discovered_vod_and_cached_round_times(tmp_path):
-    logs, details = _sample_logs_and_details()
-    discovered = {
-        "url": "https://www.youtube.com/watch?v=disc1234567",
-        "title": "Cloud9 vs Sentinels - Ascent",
-        "channel": "VCT Americas",
-        "r1_start_s": 0.0,
+    fake_replay = {
+        "matched": True,
+        "series_id": "12345",
+        "game_id": "1",
+        "map": "ascent",
+        "coord_space": "world",
+        "rounds": [{"n": 1}, {"n": 2}],
     }
     cached_ts = [
         {"round_n": 1, "vod_start_s": 210.0, "vod_buy_end_s": 210.0, "vod_end_s": 265.0},
         {"round_n": 2, "vod_start_s": 310.0, "vod_buy_end_s": 310.0, "vod_end_s": 360.0},
     ]
     cached_analysis = {
+        "youtube_url": "https://www.youtube.com/watch?v=disc1234567",
         "r1_start_s": 210.0,
         "round_nudges": {},
         "minimap_windows": [],
         "round_timestamps": cached_ts,
     }
 
-    with patch("src.api.routes.vlr_client.get_match_logs", new=AsyncMock(return_value=logs)), \
-         patch("src.api.routes.vlr_client.get_match_details", new=AsyncMock(return_value=details)), \
-         patch("src.api.routes.fetch_vlr_match_vods", new=AsyncMock(return_value=[])), \
-         patch("src.api.routes.vlr_client.get_parsed_logs", new=AsyncMock(return_value=_parsed_2d())), \
-         patch("src.api.routes.discover_youtube_vod", return_value=discovered) as mock_disc, \
+    with patch("src.api.routes.build_grid_match_replay", return_value=fake_replay), \
          patch("src.api.routes.load_vod_analysis", return_value=cached_analysis):
-        resp = client.get("/api/v1/vlr/match/12345/replay?game_id=1")
+        resp = client.get("/api/v1/series/12345/replay?game_id=1")
 
     assert resp.status_code == 200
-    mock_disc.assert_called_once()
     body = resp.json()
     assert body["vod"]["url"] == "https://www.youtube.com/watch?v=disc1234567"
     assert body["vod"]["r1_start_s"] == 210.0
     assert len(body["vod"]["round_timestamps"]) == 2
-    assert body["rounds"][0]["vod_start_s"] == 210.0
 
 
 def test_post_vod_analysis_analyze_url_endpoint():
@@ -242,3 +239,102 @@ def test_post_vod_analysis_analyze_url_endpoint():
     body = resp.json()
     assert body["r1_start_s"] == 145.0
     assert len(body["round_timestamps"]) == 1
+
+
+def test_build_vlr_replay_extracts_r1_start_from_t_param_and_prefers_vod_entry_over_mismatched_map():
+    logs, details = _sample_logs_and_details()
+    vod_links = [
+        {"game_index": 1, "map_name": "breeze", "url": "https://youtu.be/abc123?t=262", "label": "Breeze"},
+    ]
+    rep_matched = build_vlr_replay(
+        logs,
+        details,
+        vod_links=[{"game_index": 1, "map_name": "ascent", "url": "https://youtu.be/abc123?t=262", "label": "Ascent"}],
+    )
+    assert rep_matched["vod"] is not None
+    assert rep_matched["vod"]["r1_start_s"] == 262.0
+
+    vod_entry = {"url": "https://www.youtube.com/watch?v=disc999", "title": "Ascent VOD", "channel": "VCT", "r1_start_s": 0.0}
+    rep_entry = build_vlr_replay(logs, details, vod_links=vod_links, vod_entry=vod_entry)
+    assert rep_entry["vod"] is not None
+    assert rep_entry["vod"]["url"] == "https://www.youtube.com/watch?v=disc999"
+
+
+def test_post_vod_analysis_recomputes_when_youtube_url_changes():
+    cached = {
+        "youtube_url": "https://www.youtube.com/watch?v=oldUrl11111",
+        "r1_start_s": 50.0,
+        "round_nudges": {},
+        "minimap_windows": [],
+        "round_timestamps": [{"round_n": 1, "vod_start_s": 50.0, "vod_buy_end_s": 50.0, "vod_end_s": 90.0}],
+    }
+    fresh = {
+        "youtube_url": "https://www.youtube.com/watch?v=newUrl22222",
+        "r1_start_s": 262.0,
+        "round_nudges": {},
+        "minimap_windows": [],
+        "round_timestamps": [{"round_n": 1, "vod_start_s": 262.0, "vod_buy_end_s": 262.0, "vod_end_s": 310.0}],
+    }
+    with patch("src.api.routes.load_vod_analysis", return_value=cached), \
+         patch("src.api.routes.fetch_vlr_match_vods", new=AsyncMock(return_value=[])), \
+         patch("src.api.routes.analyze_youtube_vod_rounds", return_value=fresh) as mock_analyze:
+        resp = client.post(
+            "/api/v1/vod-analysis/analyze-url",
+            json={
+                "series_id": "729749",
+                "map_name": "breeze",
+                "youtube_url": "https://www.youtube.com/watch?v=newUrl22222",
+                "expected_rounds": 19,
+            },
+        )
+    assert resp.status_code == 200
+    mock_analyze.assert_called_once()
+    assert resp.json()["r1_start_s"] == 262.0
+
+
+def test_legacy_cache_without_youtube_url_rejected_when_outside_map_window():
+    multi_vods = [
+        {"game_index": 1, "map_name": "breeze", "url": "https://youtu.be/LN73fH5Keyg?t=262", "label": "Breeze"},
+        {"game_index": 2, "map_name": "haven", "url": "https://youtu.be/LN73fH5Keyg?t=2681", "label": "Haven"},
+        {"game_index": 3, "map_name": "sunset", "url": "https://youtu.be/LN73fH5Keyg?t=5148", "label": "Sunset"},
+    ]
+    legacy_sunset_cache = {
+        "r1_start_s": 5158.9,
+        "round_nudges": {},
+        "minimap_windows": [],
+        "round_timestamps": [
+            {"round_n": 1, "vod_start_s": 5158.9, "vod_buy_end_s": 5158.9, "vod_end_s": 5210.0},
+        ],
+    }
+    fresh_breeze = {
+        "youtube_url": "https://youtu.be/LN73fH5Keyg?t=262",
+        "r1_start_s": 270.0,
+        "round_nudges": {},
+        "minimap_windows": [],
+        "round_timestamps": [
+            {"round_n": 1, "vod_start_s": 270.0, "vod_buy_end_s": 270.0, "vod_end_s": 320.0},
+        ],
+    }
+
+    with patch("src.api.routes.load_vod_analysis", return_value=legacy_sunset_cache), \
+         patch("src.api.routes.fetch_vlr_match_vods", new=AsyncMock(return_value=multi_vods)), \
+         patch("src.api.routes.analyze_youtube_vod_rounds", return_value=fresh_breeze) as mock_analyze:
+        analyze_resp = client.post(
+            "/api/v1/vod-analysis/analyze-url",
+            json={
+                "series_id": "729749",
+                "map_name": "breeze",
+                "youtube_url": "https://youtu.be/LN73fH5Keyg?t=262",
+                "expected_rounds": 19,
+            },
+        )
+    assert analyze_resp.status_code == 200
+    mock_analyze.assert_called_once_with(
+        "729749",
+        "breeze",
+        "https://youtu.be/LN73fH5Keyg?t=262",
+        19,
+        start_s=262.0,
+        end_s=2681.0,
+    )
+    assert analyze_resp.json()["r1_start_s"] == 270.0

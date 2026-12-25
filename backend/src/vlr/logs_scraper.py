@@ -26,6 +26,8 @@ import math
 import re
 from typing import Any, Dict, List, Optional
 
+from src.analytics.map_callouts import annotate_replay_callouts
+
 
 log = logging.getLogger(__name__)
 
@@ -213,13 +215,19 @@ def build_replay_rounds(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
         tid_of = {pid: f"T{int(v[0])}" for pid, v in roster.items()}
 
         kills: List[Dict[str, Any]] = []
+        casts: List[Dict[str, Any]] = []
         frames: List[Dict[str, Any]] = []
         aims: List[Dict[str, Any]] = []
+        round_events: List[Dict[str, Any]] = []
         plant = None
         defuse = None
         last_t = 0.0
         feed = r.get("feed") or {}
-        for ev_idx, ev in enumerate(data.get("events") or []):
+        raw_events = data.get("events") or []
+        raw_boom = data.get("boom")
+        boom_idx = int(raw_boom) if isinstance(raw_boom, (int, float)) and not isinstance(raw_boom, bool) else None
+
+        for ev_idx, ev in enumerate(raw_events):
             t = _clock_s(str(ev.get("t", "")))
             last_t = max(last_t, t)
             by = str(ev.get("by")) if ev.get("by") is not None else ""
@@ -230,23 +238,28 @@ def build_replay_rounds(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
                 snap[pid] = [float(loc[1]), float(loc[2])]
                 if len(loc) > 3 and loc[3] is not None:
                     rad = math.radians(float(loc[3]))
-                    aims.append({"t": t, "pid": pid, "dx": math.cos(rad), "dy": math.sin(rad)})
+                    aims.append({"t": t, "ev": ev_idx, "pid": pid, "dx": math.cos(rad), "dy": math.sin(rad)})
             if snap:
-                frames.append({"t": t, "p": snap})
+                frames.append({"t": t, "ev": ev_idx, "p": snap})
             etype = ev.get("type")
+            feed_item = feed.get(ev_idx) or feed.get(str(ev_idx)) or {}
             if etype == "kill":
                 frm = ev.get("from") or [None, None]
                 vid = str(ev.get("vid")) if ev.get("vid") is not None else ""
+                weapon = feed_item.get("source", "").lower() or None
+                weapon_icon = feed_item.get("icon") or None
+                weapon_kind = feed_item.get("kind") or None
                 kills.append(
                     {
                         "t": t,
+                        "ev": ev_idx,
                         "kid": by,
                         "vid": vid,
                         "ktid": tid_of.get(by),
                         "vtid": tid_of.get(vid),
-                        "weapon": (feed.get(ev_idx) or {}).get("source", "").lower() or None,
-                        "weapon_icon": (feed.get(ev_idx) or {}).get("icon") or None,
-                        "weapon_kind": (feed.get(ev_idx) or {}).get("kind") or None,
+                        "weapon": weapon,
+                        "weapon_icon": weapon_icon,
+                        "weapon_kind": weapon_kind,
                         "kx": frm[0],
                         "ky": frm[1],
                         "vx": pos[0],
@@ -254,22 +267,83 @@ def build_replay_rounds(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
                         "first": not kills,
                     }
                 )
-            elif etype == "plant" and plant is None:
-                plant = {"t": t, "pid": by, "tid": tid_of.get(by), "x": pos[0], "y": pos[1]}
-            elif etype == "defuse" and defuse is None:
-                defuse = {"t": t, "pid": by, "tid": tid_of.get(by), "x": pos[0], "y": pos[1]}
+                round_events.append(
+                    {
+                        "idx": ev_idx,
+                        "t": t,
+                        "type": "kill",
+                        "by": by,
+                        "vid": vid,
+                        "ktid": tid_of.get(by),
+                        "vtid": tid_of.get(vid),
+                        "weapon": weapon,
+                        "weapon_icon": weapon_icon,
+                        "weapon_kind": weapon_kind,
+                        "kx": frm[0],
+                        "ky": frm[1],
+                        "vx": pos[0],
+                        "vy": pos[1],
+                    }
+                )
+                if weapon_kind == "ability":
+                    cx = frm[0] if frm[0] is not None else (pos[0] if len(pos) > 0 else None)
+                    cy = frm[1] if frm[1] is not None else (pos[1] if len(pos) > 1 else None)
+                    if cx is not None and cy is not None:
+                        casts.append(
+                            {
+                                "t": t,
+                                "pid": by,
+                                "ability": weapon or "ability",
+                                "cat": "ability",
+                                "x": float(cx),
+                                "y": float(cy),
+                            }
+                        )
+            elif etype == "plant":
+                if plant is None:
+                    plant = {"t": t, "pid": by, "tid": tid_of.get(by), "x": pos[0], "y": pos[1]}
+                round_events.append(
+                    {
+                        "idx": ev_idx,
+                        "t": t,
+                        "type": "plant",
+                        "by": by,
+                        "ktid": tid_of.get(by),
+                        "x": pos[0],
+                        "y": pos[1],
+                    }
+                )
+            elif etype == "defuse":
+                if defuse is None:
+                    defuse = {"t": t, "pid": by, "tid": tid_of.get(by), "x": pos[0], "y": pos[1]}
+                round_events.append(
+                    {
+                        "idx": ev_idx,
+                        "t": t,
+                        "type": "defuse",
+                        "by": by,
+                        "ktid": tid_of.get(by),
+                        "x": pos[0],
+                        "y": pos[1],
+                    }
+                )
 
         oc = r.get("outcome") or {}
         end_type = oc.get("end_type") or "unknown"
         if end_type == "detonation" and plant:
-            duration = plant["t"] + 45.0
+            duration = max(last_t + 4.0, plant["t"] + 45.0)
         else:
             duration = last_t + 4.0 if last_t > 0 else 45.0
         spike = []
         if plant:
-            spike.append({"t": plant["t"], "kind": "plant", "pid": plant["pid"], "x": plant["x"], "y": plant["y"]})
+            spike.append({"t": plant["t"], "type": "plant", "pid": plant["pid"], "x": plant["x"], "y": plant["y"]})
         if defuse:
-            spike.append({"t": defuse["t"], "kind": "defuse", "pid": defuse["pid"], "x": defuse["x"], "y": defuse["y"]})
+            spike.append({"t": defuse["t"], "type": "defuse", "pid": defuse["pid"], "x": defuse["x"], "y": defuse["y"]})
+        elif boom_idx is not None and plant and 0 <= boom_idx < len(raw_events):
+            boom_t = _clock_s(str(raw_events[boom_idx].get("t", "")))
+            spike.append({"t": boom_t, "type": "explode", "pid": None, "x": plant["x"], "y": plant["y"], "ev": boom_idx})
+        elif end_type == "detonation" and plant:
+            spike.append({"t": round(plant["t"] + 45.0, 2), "type": "explode", "pid": None, "x": plant["x"], "y": plant["y"]})
         out.append(
             {
                 "n": r["n"],
@@ -278,9 +352,12 @@ def build_replay_rounds(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "end": {"type": end_type, "inferred": False},
                 "duration": round(duration, 2),
                 "plant": plant,
+                "defuse": defuse,
+                "boom": boom_idx,
                 "players": players,
                 "kills": kills,
-                "casts": [],
+                "events": round_events,
+                "casts": casts,
                 "frames": frames,
                 "shots": [],
                 "aims": aims,
@@ -306,7 +383,7 @@ def apply_vlr_replay(replay: Dict[str, Any], parsed: Dict[str, Any]) -> Dict[str
                 r[k] = base[k]
         r["frames_hold"] = True
     teams = parsed.get("teams") or []
-    return {
+    out = {
         **replay,
         "map": parsed.get("map") or replay.get("map"),
         "teams": {"T1": teams[0], "T2": teams[1]} if len(teams) == 2 else replay.get("teams"),
@@ -315,6 +392,7 @@ def apply_vlr_replay(replay: Dict[str, Any], parsed: Dict[str, Any]) -> Dict[str
         "coord_space": "minimap",
         "source": {"provider": "vlr", "vlr_match_id": parsed.get("vlr_match_id"), "url": parsed.get("url")},
     }
+    return annotate_replay_callouts(out)
 
 
 async def fetch_vlr_logs(vlr_match_id: str, map_name: Optional[str], map_index: int = 1) -> Optional[Dict[str, Any]]:

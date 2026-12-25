@@ -82,10 +82,10 @@ describe("SeasonStatsView", () => {
     expect(within(agents).getByText("80%")).toBeInTheDocument();
   });
 
-  it("switches events and links to the vlr.gg source", async () => {
+  it("switches events and links to external source when URL is present", async () => {
     render(<SeasonStatsView kind="overview" />);
     expect(await screen.findByText("34")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "vlr.gg" })).toHaveAttribute("href", "https://www.vlr.gg/event/stats/2283");
+    expect(screen.getByRole("link", { name: "Source" })).toHaveAttribute("href", "https://www.vlr.gg/event/stats/2283");
     fireEvent.change(screen.getByRole("combobox", { name: "Event" }), { target: { value: "2282" } });
     expect(await screen.findByText("25")).toBeInTheDocument();
     expect(calls.some((c) => c.includes("event_id=2282"))).toBe(true);

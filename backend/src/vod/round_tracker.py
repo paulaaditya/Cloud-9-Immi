@@ -8,6 +8,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from src.vlr.vod_scraper import parse_youtube_time_s
 from src.vod.preprocessor import (
     VodAnalysis,
     cache_dir,
@@ -254,11 +255,11 @@ def infer_round_starts_from_timers(
 _MIN_LABELLED_FRAMES = 20
 
 
-def _map_segment(labelled: List[Tuple[float, int]]) -> List[Tuple[float, int]]:
-    """Keep the map with the most labelled frames when a VOD spans a map change.
-
-    A drop of 5+ in the round label (e.g. 19 -> 1) between consecutive readings starts a new map.
-    """
+def _map_segment(
+    labelled: List[Tuple[float, int]],
+    target_start_s: Optional[float] = None,
+) -> List[Tuple[float, int]]:
+    """Keep the map segment matching target_start_s (or the longest segment when unspecified)."""
     if not labelled:
         return []
     # A single misread ("ROUND 1" for "ROUND 18") must not split the map: only start a new
@@ -274,12 +275,20 @@ def _map_segment(labelled: List[Tuple[float, int]]) -> List[Tuple[float, int]]:
         elif current < n <= current + 3:
             current = n  # normal round progression (ignores wild misreads like 1 -> 38)
         segments[-1].append(cur)
+    if target_start_s is not None and target_start_s > 0.0:
+        overlapping = [s for s in segments if s[0][0] - 120.0 <= target_start_s <= s[-1][0]]
+        if overlapping:
+            return max(overlapping, key=len)
+        after = [s for s in segments if s[-1][0] >= target_start_s - 120.0]
+        if after:
+            return min(after, key=lambda s: abs(s[0][0] - target_start_s))
     return max(segments, key=len)
 
 
 def infer_round_starts_from_labels(
     observations: List[Tuple[float, Optional[str], Optional[int]]],
     round_duration_s: float = 100.0,
+    target_start_s: Optional[float] = None,
 ) -> List[RoundTimestamp]:
     """Round starts keyed by the HUD's own "ROUND N" label (no ordinal drift).
 
@@ -291,7 +300,7 @@ def infer_round_starts_from_labels(
     labelled = sorted((ts, n) for ts, _, n in observations if n is not None)
     if len(labelled) < _MIN_LABELLED_FRAMES:
         return []
-    seg = _map_segment(labelled)
+    seg = _map_segment(labelled, target_start_s=target_start_s)
     lo, hi = seg[0][0], seg[-1][0]
     in_seg = {ts for ts, _ in seg}
     candidates: dict = {}
@@ -445,9 +454,17 @@ def analyze_youtube_vod_rounds(
     map_name: str,
     youtube_url: str,
     expected_rounds: int = 24,
+    start_s: Optional[float] = None,
+    end_s: Optional[float] = None,
 ) -> VodAnalysis:
     """Extract top-center HUD crops from a YouTube VOD, detect round bounds, and cache."""
-    frames = extract_frames_from_youtube(youtube_url, sample_fps=0.2, crop_region="top_center")
+    effective_start = float(start_s) if start_s is not None else parse_youtube_time_s(youtube_url)
+    extract_kwargs: dict = {"sample_fps": 0.2, "crop_region": "top_center"}
+    if effective_start > 0.0:
+        extract_kwargs["start_s"] = effective_start
+    if end_s is not None:
+        extract_kwargs["end_s"] = float(end_s)
+    frames = extract_frames_from_youtube(youtube_url, **extract_kwargs)
     trocr_model, trocr_processor = load_trocr_model()
 
     observations: List[Tuple[float, str]] = []
@@ -460,7 +477,10 @@ def analyze_youtube_vod_rounds(
             observations.append((ts, text))
 
     timer_hits = [(ts, txt) for ts, txt in observations if parse_timer_text(txt) is not None]
-    by_label = infer_round_starts_from_labels(labelled)
+    by_label = infer_round_starts_from_labels(
+        labelled,
+        target_start_s=effective_start if effective_start > 0.0 else None,
+    )
     if by_label:
         round_timestamps = by_label
     elif len(timer_hits) >= 2:
@@ -470,8 +490,9 @@ def analyze_youtube_vod_rounds(
         phase_seq = [(ts, score_hud_phase(crop, clip_model, clip_processor)) for ts, crop in frames]
         round_timestamps = detect_round_boundaries(phase_seq, expected_rounds=expected_rounds)
 
-    r1_start_s = float(round_timestamps[0]["vod_start_s"]) if round_timestamps else 0.0
+    r1_start_s = float(round_timestamps[0]["vod_start_s"]) if round_timestamps else effective_start
     analysis: VodAnalysis = {
+        "youtube_url": youtube_url,
         "r1_start_s": r1_start_s,
         "round_nudges": {},
         "minimap_windows": [],

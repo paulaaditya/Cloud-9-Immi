@@ -10,6 +10,7 @@ import {
   reconcilePausesFromVodDuration,
   replayTimeToVodTime,
   resolveVodMoment,
+  roundVodBounds,
   saveVodCalibration,
   vodCalibrationStorageKey,
   vodTimeForReplay,
@@ -432,5 +433,72 @@ describe("vodSync", () => {
       };
       expect(vodTimeForReplay(3, 0, bare, cal)).toBe(230 + 50 + 60);
     });
+  });
+
+  it("extracts ?t= start parameter in defaultVodCalibration and upgrades legacy 0:00 storage", () => {
+    const meta = {
+      url: "https://youtu.be/LN73fH5Keyg?t=262",
+      title: "EG vs C9 - Breeze",
+      channel: "VCT Americas",
+      r1_start_s: 0,
+      round_timestamps: [],
+    };
+    expect(defaultVodCalibration(meta)).toEqual({
+      r1VodStartS: 262,
+      roundNudges: {},
+      calibrated: true,
+    });
+
+    saveVodCalibration("729749", "1", { r1VodStartS: 0, roundNudges: {} });
+    expect(loadSavedVodCalibration("729749", "1", meta)).toEqual({
+      r1VodStartS: 262,
+      roundNudges: {},
+      calibrated: true,
+    });
+  });
+
+  it("offsets map-relative round_timestamps and r1_start_s by ?t=N when ?t=N - start > 120s (vods.space rule)", () => {
+    const meta = {
+      url: "https://youtu.be/LN73fH5Keyg?t=2681",
+      title: "Map 2 Haven",
+      channel: "VCT Americas",
+      r1_start_s: 30,
+      round_timestamps: [
+        { round_n: 1, vod_start_s: 30, vod_buy_end_s: 30, vod_end_s: 90 },
+        { round_n: 2, vod_start_s: 130, vod_buy_end_s: 130, vod_end_s: 195 },
+      ],
+    };
+    const cal = defaultVodCalibration(meta);
+    expect(cal.r1VodStartS).toBe(2711);
+    expect(cal.roundTimestamps?.[0].vod_start_s).toBe(2711);
+    expect(cal.roundTimestamps?.[1].vod_start_s).toBe(2811);
+
+    saveVodCalibration("729749", "2", {
+      r1VodStartS: 0,
+      roundNudges: {},
+      customUrl: "https://youtu.be/LN73fH5Keyg?t=2681",
+      roundTimestamps: [{ round_n: 1, vod_start_s: 40, vod_end_s: 95 }],
+      calibrated: true,
+    });
+    const saved = loadSavedVodCalibration("729749", "2", meta);
+    expect(saved.roundTimestamps?.[0].vod_start_s).toBe(2721);
+  });
+
+  it("computes round-scoped VOD scrubber bounds clamped before the next round", () => {
+    const rounds: ReplayRoundTimingLike[] = [
+      { n: 1, duration: 80, vod_start_s: 380, vod_end_s: 460 },
+      { n: 2, duration: 50, vod_start_s: 495, vod_end_s: 545 },
+    ];
+    const cal: VodCalibration = { r1VodStartS: 380, roundNudges: {} };
+    expect(roundVodBounds(1, rounds, cal)).toEqual({
+      roundN: 1,
+      buyStartVodS: 355,
+      liveStartVodS: 380,
+      liveEndVodS: 460,
+      scrubberEndVodS: 460,
+      nextLiveStartVodS: 495,
+    });
+    // At 475s (within 25s pre-R2 buy window), resolves to R2 buy phase (t=0) instead of R1 post
+    expect(resolveVodMoment(475, rounds, cal)).toMatchObject({ roundN: 2, t: 0, phase: "buy" });
   });
 });

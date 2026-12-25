@@ -84,15 +84,15 @@
     "image": "/maps/breeze.png"
   },
   "corrode": {
-    "swap": false,
+    "swap": true,
     "flipX": false,
-    "flipY": false,
+    "flipY": true,
     "framing": "box",
     "box": [
-      0.14,
-      0.09,
-      0.881,
-      0.911
+      0.05,
+      0.05,
+      0.93,
+      0.95
     ],
     "score": 0.4753,
     "points": 69479,
@@ -232,14 +232,14 @@
   },
   "summit": {
     "swap": true,
-    "flipX": true,
+    "flipX": false,
     "flipY": true,
     "framing": "box",
     "box": [
-      0.12,
-      0.09,
-      0.881,
-      0.911
+      0.0,
+      0.05,
+      0.77,
+      0.92
     ],
     "score": 0.3392,
     "points": 2099,

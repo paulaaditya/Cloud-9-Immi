@@ -1,3 +1,10 @@
+export interface ReplayCallout {
+  name: string;
+  super_region: string;
+  u: number;
+  v: number;
+}
+
 export interface ReplayPlayer {
   id: string;
   name: string;
@@ -9,6 +16,8 @@ export interface ReplayPlayer {
   armor?: number | null;
   weapons: string[];
   op: boolean;
+  ult?: number | null;
+  abilities?: string[];
 }
 
 export interface HpEvent {
@@ -20,10 +29,35 @@ export interface HpEvent {
 
 export interface SpikeEvent {
   t: number;
-  type: "pickup" | "drop" | "plant" | "defuse_start" | "defuse_stop" | "defuse" | "explode";
+  type?: "pickup" | "drop" | "plant" | "defuse_start" | "defuse_stop" | "defuse" | "explode";
+  kind?: "pickup" | "drop" | "plant" | "defuse_start" | "defuse_stop" | "defuse" | "explode";
   pid: string | null;
   x: number | null;
   y: number | null;
+  ev?: number;
+  loc?: string;
+  site?: string;
+}
+
+export interface VlrReplayEvent {
+  idx: number;
+  t: number;
+  type: "kill" | "plant" | "defuse";
+  by: string;
+  vid?: string;
+  ktid?: string | null;
+  vtid?: string | null;
+  weapon?: string | null;
+  weapon_icon?: string | null;
+  weapon_kind?: "weapon" | "ability" | "cause" | null;
+  kx?: number | null;
+  ky?: number | null;
+  vx?: number | null;
+  vy?: number | null;
+  x?: number | null;
+  y?: number | null;
+  loc?: string;
+  from_loc?: string;
 }
 
 export interface RoundTimestamp {
@@ -59,10 +93,13 @@ export interface ReplayRound {
   winner: string | null;
   end: { type: "elimination" | "detonation" | "defuse" | "time" | "unknown"; inferred: boolean };
   duration: number;
-  plant: { t: number; pid: string; tid: string; x: number; y: number } | null;
+  plant: { t: number; pid: string; tid: string; x: number; y: number; loc?: string; site?: string } | null;
+  defuse?: { t: number; pid: string; tid?: string | null; x: number | null; y: number | null; loc?: string } | null;
+  boom?: number | null;
   players: ReplayPlayer[];
   kills: {
     t: number;
+    ev?: number;
     kid: string;
     vid: string;
     ktid: string;
@@ -76,16 +113,35 @@ export interface ReplayRound {
     vx: number | null;
     vy: number | null;
     first: boolean;
+    killer_loc?: string;
+    victim_loc?: string;
   }[];
-  casts: { t: number; pid: string; ability: string; cat: string; x: number; y: number }[];
-  frames: { t: number; p: Record<string, [number, number]> }[];
+  events?: VlrReplayEvent[];
+  casts: {
+    t: number;
+    pid: string;
+    tid?: string | null;
+    side?: string | null;
+    ability: string;
+    cat: string;
+    phase?: "buy" | "live";
+    slot?: string | null;
+    x: number;
+    y: number;
+    z?: number | null;
+    dx?: number | null;
+    dy?: number | null;
+    q?: string | null;
+    loc?: string;
+  }[];
+  frames: { t: number; ev?: number; p: Record<string, [number, number]>; locs?: Record<string, string> }[];
   /**
    * Frames are event snapshots (vlr.gg 2D Replay: every living player at each kill/plant/defuse),
    * so positions hold until the next event instead of being interpolated between them.
    */
   frames_hold?: boolean;
   shots: { t: number; a: string; v: string }[];
-  aims: { t: number; pid: string; dx: number; dy: number }[];
+  aims: { t: number; ev?: number; pid: string; dx: number; dy: number }[];
   hp_events?: HpEvent[];
   spike?: SpikeEvent[];
 }
@@ -97,6 +153,7 @@ export interface ReplayData {
   bounds: { min: { x: number; y: number }; max: { x: number; y: number } } | null;
   teams: Record<string, string>;
   vod?: VodMetadata | null;
+  callouts?: ReplayCallout[];
   rounds: ReplayRound[];
   /**
    * "world": GRID centimetres over `bounds`, mapped with the per-map radar calibration (default).

@@ -31,6 +31,7 @@ interface CoachStoreState {
   pinnedMoment: PinnedMoment | null;
 
   addChatMessage: (message: ChatMessage) => void;
+  updateLastAssistantMessage: (text: string) => void;
   clearChat: () => void;
   setChatMessages: (messages: ChatMessage[]) => void;
   setActiveReplayContext: (ctx: ActiveReplayContext | null) => void;
@@ -55,6 +56,20 @@ export const useCoachStore = create<CoachStoreState>((set) => ({
 
   addChatMessage: (message: ChatMessage) =>
     set((state) => ({ chatMessages: [...state.chatMessages, message] })),
+  updateLastAssistantMessage: (text: string) =>
+    set((state) => {
+      if (state.chatMessages.length === 0) {
+        return { chatMessages: [{ role: "assistant", text }] };
+      }
+      const next = [...state.chatMessages];
+      const lastIdx = next.length - 1;
+      if (next[lastIdx].role === "assistant") {
+        next[lastIdx] = { ...next[lastIdx], text };
+      } else {
+        next.push({ role: "assistant", text });
+      }
+      return { chatMessages: next };
+    }),
   clearChat: () => set({ chatMessages: [] }),
   setChatMessages: (messages: ChatMessage[]) => set({ chatMessages: messages }),
   setActiveReplayContext: (ctx: ActiveReplayContext | null) => set({ activeReplayContext: ctx }),

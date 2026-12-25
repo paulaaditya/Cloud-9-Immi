@@ -1,26 +1,47 @@
-"""Local-model layer for the timeout advisor and match analyst, hosted locally via transformers + bitsandbytes.
+"""Local-model layer for the timeout advisor and match analyst.
+
+Supports two backends selected by `LOCAL_MODEL_BACKEND`:
+- "ollama": calls a local Ollama server's `/api/chat` endpoint (fast GGUF/CUDA inference, KV-cache prefix reuse,
+  and true token streaming).
+- "transformers": loads weights directly into GPU memory via `transformers` + `bitsandbytes` (4-bit NF4 / 8-bit /
+  unquantized) and keeps them resident across requests.
 
 Same contract: the timeout advisor model only words and prioritises the advisor's aggregated lines. Its answer is
 rejected if it contains a number that was not in those lines, and any failure returns {"available": False, ...} so
-the page shows the plain advice. Nothing leaves the machine.
-
-Weights are loaded directly into GPU memory in 4-bit NF4 (or 8-bit / unquantized when configured) using
-transformers.AutoModelForCausalLM and kept resident across requests. `generate` can be injected so tests never
-touch model weights.
+the page shows the plain advice. Nothing leaves the machine. `generate` can be injected so tests never touch weights
+or network sockets.
 """
 
 import json
 import threading
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+
+import httpx
 
 from src.ai.gemini import SYSTEM, build_facts, validate
 from src.config import get_settings
 
 Generate = Callable[[str, str], str]
+GenerateStream = Callable[[str, str], Iterator[str]]
 
 _model = None
 _tokenizer = None
 _lock = threading.Lock()
+
+
+def active_backend() -> str:
+    return (get_settings().LOCAL_MODEL_BACKEND or "transformers").strip().lower()
+
+
+def active_model_name() -> Optional[str]:
+    s = get_settings()
+    if active_backend() == "ollama":
+        return (s.LOCAL_OLLAMA_MODEL or "").strip() or None
+    return (s.LOCAL_MODEL_PATH or "").strip() or None
+
+
+def is_configured() -> bool:
+    return bool(active_model_name())
 
 
 def extract_json(text: str) -> Optional[Dict[str, Any]]:
@@ -112,8 +133,97 @@ def _model_device(model: Any, torch_mod: Any) -> Any:
         return torch_mod.device("cuda" if torch_mod.cuda.is_available() else "cpu")
 
 
-def local_generate(prompt: str, system: str) -> str:
-    """Run one chat turn through the local model and return only the newly generated text."""
+def _build_messages(
+    prompt: str,
+    system: str,
+    history: Optional[List[Dict[str, str]]] = None,
+    max_history_messages: int = 8,
+) -> List[Dict[str, str]]:
+    messages: List[Dict[str, str]] = [{"role": "system", "content": system}]
+    if history:
+        cleaned: List[Dict[str, str]] = []
+        for msg in history:
+            role = (msg.get("role") or "").strip().lower()
+            content = (msg.get("content") or msg.get("text") or "").strip()
+            if role in ("user", "assistant") and content:
+                cleaned.append({"role": role, "content": content})
+        messages.extend(cleaned[-max_history_messages:])
+    messages.append({"role": "user", "content": prompt})
+    return messages
+
+
+def _ollama_payload(
+    prompt: str,
+    system: str,
+    stream: bool,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    s = get_settings()
+    model = (s.LOCAL_OLLAMA_MODEL or "").strip()
+    if not model:
+        raise ValueError("LOCAL_OLLAMA_MODEL is not set")
+    return {
+        "model": model,
+        "messages": _build_messages(prompt, system, history=history),
+        "stream": stream,
+        "think": bool(s.LOCAL_OLLAMA_THINK),
+        "keep_alive": s.LOCAL_OLLAMA_KEEP_ALIVE,
+        "options": {
+            "num_predict": s.LOCAL_MAX_NEW_TOKENS,
+            "temperature": s.LOCAL_TEMPERATURE,
+        },
+    }
+
+
+def ollama_generate(
+    prompt: str,
+    system: str,
+    transport: Optional[httpx.BaseTransport] = None,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> str:
+    """Run one non-streaming chat turn against a local Ollama server."""
+    s = get_settings()
+    url = s.LOCAL_OLLAMA_URL.rstrip("/") + "/api/chat"
+    payload = _ollama_payload(prompt, system, stream=False, history=history)
+    with httpx.Client(timeout=s.LOCAL_OLLAMA_TIMEOUT, transport=transport) as client:
+        resp = client.post(url, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+    return str((data.get("message") or {}).get("content") or "")
+
+
+def ollama_generate_stream(
+    prompt: str,
+    system: str,
+    transport: Optional[httpx.BaseTransport] = None,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> Iterator[str]:
+    """Stream text chunks from a local Ollama server's NDJSON `/api/chat` endpoint."""
+    s = get_settings()
+    url = s.LOCAL_OLLAMA_URL.rstrip("/") + "/api/chat"
+    payload = _ollama_payload(prompt, system, stream=True, history=history)
+    with httpx.Client(timeout=s.LOCAL_OLLAMA_TIMEOUT, transport=transport) as client:
+        with client.stream("POST", url, json=payload) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                if not line:
+                    continue
+                chunk = json.loads(line)
+                if chunk.get("error"):
+                    raise RuntimeError(str(chunk["error"]))
+                token = (chunk.get("message") or {}).get("content")
+                if token:
+                    yield str(token)
+                if chunk.get("done"):
+                    break
+
+
+def _transformers_generate(
+    prompt: str,
+    system: str,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> str:
+    """Run one chat turn through the in-process transformers model and return only newly generated text."""
     import torch
 
     s = get_settings()
@@ -121,7 +231,7 @@ def local_generate(prompt: str, system: str) -> str:
         try:
             model, tok = _load_model()
             text = tok.apply_chat_template(
-                [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                _build_messages(prompt, system, history=history),
                 tokenize=False,
                 add_generation_prompt=True,
             )
@@ -133,6 +243,11 @@ def local_generate(prompt: str, system: str) -> str:
                 "use_cache": True,
                 "return_dict_in_generate": True,
             }
+            if s.LOCAL_TEMPERATURE <= 0:
+                gen_kwargs["do_sample"] = False
+            else:
+                gen_kwargs["do_sample"] = True
+                gen_kwargs["temperature"] = s.LOCAL_TEMPERATURE
             pad_id = tok.pad_token_id if tok.pad_token_id is not None else getattr(tok, "eos_token_id", None)
             if pad_id is not None:
                 gen_kwargs["pad_token_id"] = pad_id
@@ -147,15 +262,54 @@ def local_generate(prompt: str, system: str) -> str:
             raise
 
 
+def local_generate(
+    prompt: str,
+    system: str,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> str:
+    """Run one chat turn through the configured local backend (ollama or transformers)."""
+    backend = active_backend()
+    if backend == "ollama":
+        return ollama_generate(prompt, system, history=history) if history else ollama_generate(prompt, system)
+    if backend == "transformers":
+        return _transformers_generate(prompt, system, history=history) if history else _transformers_generate(prompt, system)
+    raise ValueError(f"Unsupported LOCAL_MODEL_BACKEND: {backend!r}")
+
+
+def local_generate_stream(
+    prompt: str,
+    system: str,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> Iterator[str]:
+    """Stream text chunks from the configured local backend (single chunk fallback for transformers)."""
+    backend = active_backend()
+    if backend == "ollama":
+        yield from (
+            ollama_generate_stream(prompt, system, history=history)
+            if history
+            else ollama_generate_stream(prompt, system)
+        )
+        return
+    if backend == "transformers":
+        text = _transformers_generate(prompt, system, history=history) if history else _transformers_generate(prompt, system)
+        if text:
+            yield text
+        return
+    raise ValueError(f"Unsupported LOCAL_MODEL_BACKEND: {backend!r}")
+
+
 # Backwards-compatible alias for callers and tests that reference the previous symbol name.
 airllm_generate = local_generate
 
 
 def local_call(advice: Dict[str, Any], generate: Optional[Generate] = None) -> Dict[str, Any]:
     """Returns {"available": bool, "model": str, "call"?, "priorities"?, "reason"?}. Never raises."""
-    model_name = get_settings().LOCAL_MODEL_PATH
+    model_name = active_model_name()
     if not model_name:
-        return {"available": False, "reason": "LOCAL_MODEL_PATH is not set"}
+        return {
+            "available": False,
+            "reason": "LOCAL_OLLAMA_MODEL is not set" if active_backend() == "ollama" else "LOCAL_MODEL_PATH is not set",
+        }
     if not advice["adjustments"]:
         return {"available": False, "reason": "no adjustments to word"}
     facts = build_facts(advice)

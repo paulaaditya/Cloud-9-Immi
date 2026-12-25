@@ -260,6 +260,17 @@ function estimateGapFromStamps(sorted: ReadonlyArray<ReplayRoundTimingLike>, cal
   return gaps.length > 0 ? median(gaps) : null;
 }
 
+export interface RoundVodBounds {
+  roundN: number;
+  buyStartVodS: number;
+  liveStartVodS: number;
+  liveEndVodS: number;
+  scrubberEndVodS: number;
+  nextLiveStartVodS: number | null;
+}
+
+const DEFAULT_STAMPED_BUY_WINDOW_S = 25;
+
 function buildRoundSegments(
   rounds: ReadonlyArray<ReplayRoundTimingLike>,
   cal: VodCalibration
@@ -273,6 +284,7 @@ function buildRoundSegments(
   // Un-nudged VOD start of the previous round, so unstamped rounds chain off the nearest stamp
   // (stamping one round re-anchors every round after it, like vods.space's round timestamps).
   let prevBase: { start: number; offset: number; duration: number } | null = null;
+  let prevLiveEndVodS: number | null = null;
 
   return sorted.map((r) => {
     const ownOffset = finiteOrNull(r.offset_s);
@@ -291,26 +303,32 @@ function buildRoundSegments(
     }
     prevBase = { start: baseStart, offset, duration: r.duration };
     const tsEntry = cal.roundTimestamps?.find((rt) => rt.round_n === r.n);
+    const rawBuyEnd = stamped !== null ? finiteOrNull(tsEntry?.vod_buy_end_s) : null;
+    const hasExplicitBuyPhase = rawBuyEnd !== null && rawBuyEnd > baseStart + 1.0;
     const rawVodEnd = stamped !== null ? finiteOrNull(tsEntry?.vod_end_s) ?? finiteOrNull(r.vod_end_s) : null;
-    const liveStartVodS = baseStart + nudge;
+    const liveStartVodS = (hasExplicitBuyPhase ? rawBuyEnd! : baseStart) + nudge;
     const endOffset =
       typeof r.end_offset_s === "number" && Number.isFinite(r.end_offset_s)
         ? Math.max(offset, r.end_offset_s)
         : offset + r.duration;
     const liveEndVodS =
-      rawVodEnd !== null && rawVodEnd > baseStart
+      rawVodEnd !== null && rawVodEnd > (hasExplicitBuyPhase ? rawBuyEnd! : baseStart)
         ? rawVodEnd + nudge
         : stamped !== null
           ? liveStartVodS + r.duration
           : liveStartVodS + (endOffset - offset);
     const buyStartOffset = finiteOrNull(r.buy_start_offset_s);
-    const buyStartVodS =
-      stamped === null && buyStartOffset !== null && buyStartOffset <= offset
+    const buyStartVodS = hasExplicitBuyPhase
+      ? baseStart + nudge
+      : stamped === null && buyStartOffset !== null && buyStartOffset <= offset
         ? liveStartVodS - (offset - buyStartOffset)
         : typeof r.buy_duration_s === "number" && Number.isFinite(r.buy_duration_s) && r.buy_duration_s > 0
           ? liveStartVodS - r.buy_duration_s
-          : liveStartVodS;
+          : stamped !== null
+            ? Math.max(prevLiveEndVodS ?? 0, liveStartVodS - DEFAULT_STAMPED_BUY_WINDOW_S)
+            : liveStartVodS;
 
+    prevLiveEndVodS = liveEndVodS;
     return {
       round: r,
       offset,
@@ -320,6 +338,32 @@ function buildRoundSegments(
       liveEndVodS,
     };
   });
+}
+
+export function roundVodBounds(
+  roundN: number,
+  rounds: ReadonlyArray<ReplayRoundTimingLike>,
+  cal: VodCalibration
+): RoundVodBounds | null {
+  if (rounds.length === 0) return null;
+  const segments = buildRoundSegments(rounds, cal);
+  const idx = segments.findIndex((s) => s.round.n === roundN);
+  if (idx < 0) return null;
+  const seg = segments[idx];
+  const next = idx + 1 < segments.length ? segments[idx + 1] : null;
+  const nextLiveStartVodS = next ? next.liveStartVodS : null;
+  const scrubberEndVodS =
+    nextLiveStartVodS !== null && nextLiveStartVodS > seg.liveStartVodS
+      ? Math.min(seg.liveEndVodS, nextLiveStartVodS)
+      : seg.liveEndVodS;
+  return {
+    roundN: seg.round.n,
+    buyStartVodS: seg.buyStartVodS,
+    liveStartVodS: seg.liveStartVodS,
+    liveEndVodS: seg.liveEndVodS,
+    scrubberEndVodS,
+    nextLiveStartVodS,
+  };
 }
 
 /**
@@ -540,18 +584,50 @@ function normalizeRoundNudges(raw: unknown): Record<number, number> {
   return out;
 }
 
+function applyMapRelativeOffset(
+  timestamps: RoundTimestamp[] | undefined,
+  urlTimeS: number
+): RoundTimestamp[] | undefined {
+  if (!timestamps || timestamps.length === 0 || urlTimeS <= 0) return timestamps;
+  const firstStart = timestamps[0]?.vod_start_s;
+  if (typeof firstStart === "number" && Number.isFinite(firstStart) && firstStart < urlTimeS && urlTimeS - firstStart > 120) {
+    return timestamps.map((rt) => ({
+      ...rt,
+      vod_start_s: Number((rt.vod_start_s + urlTimeS).toFixed(2)),
+      ...(rt.vod_buy_end_s != null ? { vod_buy_end_s: Number((rt.vod_buy_end_s + urlTimeS).toFixed(2)) } : {}),
+      vod_end_s: Number((rt.vod_end_s + urlTimeS).toFixed(2)),
+    }));
+  }
+  return timestamps;
+}
+
+function shiftMapRelativeTime(value: number, urlTimeS: number): number {
+  if (urlTimeS > 0 && Number.isFinite(value) && value < urlTimeS && urlTimeS - value > 120) {
+    return Number((value + urlTimeS).toFixed(2));
+  }
+  return value;
+}
+
 export function defaultVodCalibration(vodMeta?: VodMetadata | null): VodCalibration {
-  const roundTimestamps =
+  const urlTimeS = vodMeta?.url ? parseYouTubeTimeParam(vodMeta.url) : 0;
+  const rawTimestamps =
     Array.isArray(vodMeta?.round_timestamps) && vodMeta.round_timestamps.length > 0
       ? vodMeta.round_timestamps
       : undefined;
+  const roundTimestamps = applyMapRelativeOffset(rawTimestamps, urlTimeS);
   const r1FromTs = roundTimestamps?.[0]?.vod_start_s;
-  const rawR1 =
+  const rawMetaR1 =
     typeof vodMeta?.r1_start_s === "number" && Number.isFinite(vodMeta.r1_start_s) && vodMeta.r1_start_s > 0
-      ? vodMeta.r1_start_s
-      : typeof r1FromTs === "number" && Number.isFinite(r1FromTs) && r1FromTs > 0
-        ? r1FromTs
-        : 0;
+      ? shiftMapRelativeTime(vodMeta.r1_start_s, urlTimeS)
+      : 0;
+  const rawR1 =
+    typeof r1FromTs === "number" && Number.isFinite(r1FromTs) && r1FromTs > 0
+      ? r1FromTs
+      : rawMetaR1 > 0
+        ? rawMetaR1
+        : urlTimeS > 0
+          ? urlTimeS
+          : 0;
   const r1VodStartS = rawR1 > 0 ? Number(rawR1.toFixed(2)) : 0;
   const roundNudges = normalizeRoundNudges(vodMeta?.round_nudges);
   const hasCal = r1VodStartS > 0 || Object.keys(roundNudges).length > 0 || Boolean(roundTimestamps);
@@ -574,18 +650,22 @@ export function loadSavedVodCalibration(
     const raw = window.localStorage.getItem(vodCalibrationStorageKey(seriesId, gameId));
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<VodCalibration>;
-    const r1VodStartS =
-      typeof parsed.r1VodStartS === "number" && Number.isFinite(parsed.r1VodStartS) ? parsed.r1VodStartS : 0;
-    const roundNudges = normalizeRoundNudges(parsed.roundNudges);
     const customUrl = typeof parsed.customUrl === "string" && parsed.customUrl ? parsed.customUrl : undefined;
-    const roundTimestamps =
+    const activeUrl = customUrl ?? vodMeta?.url ?? "";
+    const urlTimeS = activeUrl ? parseYouTubeTimeParam(activeUrl) : 0;
+    const parsedR1 =
+      typeof parsed.r1VodStartS === "number" && Number.isFinite(parsed.r1VodStartS) ? parsed.r1VodStartS : 0;
+    const r1VodStartS = parsedR1 > 0 ? shiftMapRelativeTime(parsedR1, urlTimeS) : 0;
+    const roundNudges = normalizeRoundNudges(parsed.roundNudges);
+    const shiftedParsedTimestamps =
       Array.isArray(parsed.roundTimestamps) && parsed.roundTimestamps.length > 0
-        ? parsed.roundTimestamps
-        : fallback.roundTimestamps;
+        ? applyMapRelativeOffset(parsed.roundTimestamps, urlTimeS)
+        : undefined;
+    const roundTimestamps = shiftedParsedTimestamps ?? fallback.roundTimestamps;
     const isEmptyLegacyOverride =
-      parsed.calibrated !== true &&
       r1VodStartS === 0 &&
       Object.keys(roundNudges).length === 0 &&
+      !(Array.isArray(parsed.roundTimestamps) && parsed.roundTimestamps.length > 0) &&
       (!customUrl || customUrl === vodMeta?.url);
     if (isEmptyLegacyOverride && fallback.calibrated) {
       return {

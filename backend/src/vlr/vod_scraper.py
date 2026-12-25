@@ -29,8 +29,28 @@ _KNOWN_MAPS = (
     "lotus",
     "pearl",
     "split",
+    "summit",
     "sunset",
 )
+
+
+def parse_youtube_time_s(url: str) -> float:
+    """Parse ?t=, &t=, #t=, or &start= seconds from a YouTube URL (0.0 if absent)."""
+    if not url:
+        return 0.0
+    m = re.search(r"[?&#](?:t|start)=([0-9hmsHMS]+)", url)
+    if not m:
+        return 0.0
+    raw = m.group(1).strip()
+    if raw.isdigit():
+        return float(int(raw))
+    hms = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", raw, re.IGNORECASE)
+    if not hms:
+        return 0.0
+    h = int(hms.group(1) or 0)
+    mins = int(hms.group(2) or 0)
+    secs = int(hms.group(3) or 0)
+    return float(h * 3600 + mins * 60 + secs)
 
 class VlrVodLink(TypedDict):
     """One YouTube VOD link extracted from a VLR.gg match page."""
@@ -42,15 +62,21 @@ class VlrVodLink(TypedDict):
 
 
 class _VlrMatchHtmlParser(HTMLParser):
-    """Collect map names from games nav and YouTube anchor tags."""
+    """Collect map names from games nav, .sm-vod blocks, and YouTube anchor tags."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.nav_maps: List[str] = []
-        self.anchors: List[tuple[str, str]] = []
+        self.anchors: List[tuple[str, str, Optional[str], float]] = []
 
+        self._nav_tag: Optional[str] = None
         self._nav_depth = 0
         self._nav_text: List[str] = []
+
+        self._sm_vod_depth = 0
+        self._sm_vod_text: List[str] = []
+        self._sm_vod_start = 0.0
+
         self._in_anchor = False
         self._anchor_href = ""
         self._anchor_text: List[str] = []
@@ -59,11 +85,23 @@ class _VlrMatchHtmlParser(HTMLParser):
         attr_map = dict(attrs)
         classes = set((attr_map.get("class") or "").split())
 
-        if tag == "div" and "vm-stats-gamesnav-item" in classes:
+        if self._nav_depth == 0 and "vm-stats-gamesnav-item" in classes and "mod-all" not in classes:
+            self._nav_tag = tag
             self._nav_depth = 1
             self._nav_text = []
-        elif self._nav_depth > 0 and tag == "div":
+        elif self._nav_depth > 0 and tag == self._nav_tag:
             self._nav_depth += 1
+
+        if self._sm_vod_depth == 0 and tag == "div" and "sm-vod" in classes:
+            self._sm_vod_depth = 1
+            self._sm_vod_text = []
+            self._sm_vod_start = 0.0
+        elif self._sm_vod_depth > 0:
+            if tag == "div":
+                self._sm_vod_depth += 1
+            raw_start = (attr_map.get("data-embed-start") or "").strip()
+            if raw_start.isdigit():
+                self._sm_vod_start = float(int(raw_start))
 
         if tag == "a":
             href = (attr_map.get("href") or "").strip()
@@ -73,24 +111,34 @@ class _VlrMatchHtmlParser(HTMLParser):
                 self._anchor_text = []
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "div" and self._nav_depth > 0:
+        if self._nav_depth > 0 and tag == self._nav_tag:
             self._nav_depth -= 1
             if self._nav_depth == 0:
                 text = " ".join("".join(self._nav_text).split())
                 map_name = _extract_map_name(text)
                 if map_name:
                     self.nav_maps.append(map_name)
+                self._nav_tag = None
 
         if tag == "a" and self._in_anchor:
-            label = " ".join("".join(self._anchor_text).split()) or "YouTube VOD"
-            self.anchors.append((self._anchor_href, label))
+            anchor_label = " ".join("".join(self._anchor_text).split())
+            ctx_text = " ".join("".join(self._sm_vod_text).split()) if self._sm_vod_depth > 0 else ""
+            ctx_map = _extract_map_name(ctx_text)
+            ctx_start = self._sm_vod_start if self._sm_vod_depth > 0 else 0.0
+            label = anchor_label or (f"{ctx_map.title()} VOD" if ctx_map else "YouTube VOD")
+            self.anchors.append((self._anchor_href, label, ctx_map, ctx_start))
             self._in_anchor = False
             self._anchor_href = ""
             self._anchor_text = []
 
+        if self._sm_vod_depth > 0 and tag == "div":
+            self._sm_vod_depth -= 1
+
     def handle_data(self, data: str) -> None:
         if self._nav_depth > 0:
             self._nav_text.append(data)
+        if self._sm_vod_depth > 0 and not self._in_anchor:
+            self._sm_vod_text.append(data)
         if self._in_anchor:
             self._anchor_text.append(data)
 
@@ -104,14 +152,14 @@ def _extract_map_name(text: str) -> Optional[str]:
 
 
 def _canonical_youtube_key(url: str) -> str:
-    """Return a deduplication key for a YouTube watch or youtu.be URL."""
+    """Return a deduplication key preserving start timestamp so multi-map VODs stay distinct."""
     match_v = re.search(r"[?&]v=([A-Za-z0-9_-]+)", url)
-    if match_v:
-        return match_v.group(1)
-    match_short = re.search(r"youtu\.be/([A-Za-z0-9_-]+)", url)
-    if match_short:
-        return match_short.group(1)
-    return url
+    vid = match_v.group(1) if match_v else None
+    if not vid:
+        match_short = re.search(r"youtu\.be/([A-Za-z0-9_-]+)", url)
+        vid = match_short.group(1) if match_short else url
+    t_s = int(round(parse_youtube_time_s(url)))
+    return f"{vid}@{t_s}"
 
 
 def parse_vlr_match_vods(html: str) -> List[VlrVodLink]:
@@ -126,14 +174,19 @@ def parse_vlr_match_vods(html: str) -> List[VlrVodLink]:
     results: List[VlrVodLink] = []
     seen_keys: set[str] = set()
 
-    for href, label in parser.anchors:
-        key = _canonical_youtube_key(href)
+    for href, label, ctx_map, ctx_start in parser.anchors:
+        eff_url = href
+        if parse_youtube_time_s(eff_url) == 0.0 and ctx_start > 0.0:
+            sep = "&" if "?" in eff_url else "?"
+            eff_url = f"{eff_url}{sep}t={int(round(ctx_start))}"
+
+        key = _canonical_youtube_key(eff_url)
         if key in seen_keys:
             continue
         seen_keys.add(key)
 
         idx = len(results) + 1
-        map_name = _extract_map_name(label)
+        map_name = _extract_map_name(label) or ctx_map
         if map_name is None and idx - 1 < len(parser.nav_maps):
             map_name = parser.nav_maps[idx - 1]
 
@@ -141,7 +194,7 @@ def parse_vlr_match_vods(html: str) -> List[VlrVodLink]:
             VlrVodLink(
                 game_index=idx,
                 map_name=map_name,
-                url=href,
+                url=eff_url,
                 label=label,
             )
         )
@@ -152,7 +205,7 @@ def parse_vlr_match_vods(html: str) -> List[VlrVodLink]:
 def vlr_vods_cache_path(match_id: str) -> Path:
     """Return the disk cache path for a VLR match's scraped VOD links."""
     safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", str(match_id).strip())
-    return cache_dir() / "vlr_vods" / f"{safe_id}.json"
+    return cache_dir() / "vlr_vods_v2" / f"{safe_id}.json"
 
 
 def _load_cached_vods(path: Path) -> Optional[List[VlrVodLink]]:

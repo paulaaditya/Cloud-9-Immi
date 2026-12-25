@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AppShell } from "../components/AppShell";
+import { AppShell, useHasPersistentShell } from "../components/AppShell";
 import { fetchSeasonStats } from "../lib/api";
 import { normalizeAgent, useAgentIcons } from "../lib/agentIcons";
 import { getMapDisplayName } from "../lib/mapCoords";
@@ -178,6 +178,7 @@ const AGENT_COLUMNS: Column<SeasonAgentStat>[] = [
 ];
 
 export function SeasonStatsView({ kind }: { kind: StatsKind }) {
+  const inPersistentShell = useHasPersistentShell();
   const [stats, setStats] = useState<SeasonStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -213,9 +214,8 @@ export function SeasonStatsView({ kind }: { kind: StatsKind }) {
 
   const ready = stats && !loading;
 
-  return (
-    <AppShell>
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+  const body = (
+      <div className="page-enter flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-sky-200">
           <nav aria-label="Stats sections" className="flex gap-1">
             {SUBNAV.map((s) => (
@@ -246,15 +246,21 @@ export function SeasonStatsView({ kind }: { kind: StatsKind }) {
                   </option>
                 ))}
               </select>
-              <a href={stats.source} target="_blank" rel="noreferrer" className="text-xs font-semibold text-[#008cd4] hover:underline">
-                vlr.gg
-              </a>
+              {stats.source.startsWith("http") ? (
+                <a href={stats.source} target="_blank" rel="noreferrer" className="text-xs font-semibold text-[#008cd4] hover:underline">
+                  Source
+                </a>
+              ) : (
+                <span className="rounded-full bg-sky-100 border border-sky-200 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#006296]">
+                  {stats.source || "GRID"}
+                </span>
+              )}
             </div>
           )}
         </div>
 
         {error && <p className="text-sm text-red-700">{error}</p>}
-        {loading && <p className="text-sm text-slate-500">Loading stats from vlr.gg...</p>}
+        {loading && <p className="text-sm text-slate-500">Loading stats from GRID telemetry...</p>}
 
         {ready && kind === "overview" && (
           <div className="space-y-4">
@@ -308,6 +314,10 @@ export function SeasonStatsView({ kind }: { kind: StatsKind }) {
           <SortableTable label="Agent stats" rows={stats.agents} rowKey={(a) => a.agent} initialSort="pick_rate" columns={AGENT_COLUMNS} />
         )}
       </div>
-    </AppShell>
   );
+
+  if (inPersistentShell) {
+    return body;
+  }
+  return <AppShell>{body}</AppShell>;
 }

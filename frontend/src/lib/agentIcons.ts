@@ -9,8 +9,15 @@ import { useEffect, useState } from "react";
  */
 const AGENTS_URL = "https://valorant-api.com/v1/agents?isPlayableCharacter=true";
 const STORAGE_KEY = "c9-agent-icons-v1";
+const ABILITY_STORAGE_KEY = "c9-agent-ability-icons-v1";
 
 export type AgentIcons = Record<string, string>;
+export type AgentAbilityIcons = Record<string, string>;
+
+interface AgentBundle {
+  portraits: AgentIcons;
+  abilities: AgentAbilityIcons;
+}
 
 /** 'KAY/O', 'kay/o' and 'kayo' all become 'kayo'. */
 export function normalizeAgent(name: string | null | undefined): string {
@@ -28,12 +35,37 @@ export function parseAgents(payload: unknown): AgentIcons {
   return out;
 }
 
-let inflight: Promise<AgentIcons> | null = null;
+export function parseAgentAbilities(payload: unknown): AgentAbilityIcons {
+  const out: AgentAbilityIcons = {};
+  const data = (payload as { data?: unknown })?.data;
+  if (!Array.isArray(data)) return out;
+  for (const a of data as {
+    displayName?: string;
+    abilities?: { slot?: string; displayIcon?: string | null }[];
+  }[]) {
+    const key = normalizeAgent(a.displayName);
+    if (!key || !Array.isArray(a.abilities)) continue;
+    for (const ab of a.abilities) {
+      if (ab.slot && ab.displayIcon) {
+        out[`${key}:${ab.slot}`] = ab.displayIcon;
+      }
+    }
+  }
+  return out;
+}
 
-export function loadAgentIcons(): Promise<AgentIcons> {
+let inflight: Promise<AgentBundle> | null = null;
+
+function loadAgentBundle(): Promise<AgentBundle> {
   try {
-    const cached = window.sessionStorage.getItem(STORAGE_KEY);
-    if (cached) return Promise.resolve(JSON.parse(cached) as AgentIcons);
+    const cachedPortraits = window.sessionStorage.getItem(STORAGE_KEY);
+    const cachedAbilities = window.sessionStorage.getItem(ABILITY_STORAGE_KEY);
+    if (cachedPortraits && cachedAbilities) {
+      return Promise.resolve({
+        portraits: JSON.parse(cachedPortraits) as AgentIcons,
+        abilities: JSON.parse(cachedAbilities) as AgentAbilityIcons,
+      });
+    }
   } catch {
     /* storage unavailable: fetch instead */
   }
@@ -41,20 +73,32 @@ export function loadAgentIcons(): Promise<AgentIcons> {
     inflight = fetch(AGENTS_URL)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((j) => {
-        const icons = parseAgents(j);
+        const bundle: AgentBundle = {
+          portraits: parseAgents(j),
+          abilities: parseAgentAbilities(j),
+        };
         try {
-          window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(icons));
+          window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(bundle.portraits));
+          window.sessionStorage.setItem(ABILITY_STORAGE_KEY, JSON.stringify(bundle.abilities));
         } catch {
           /* ignore */
         }
-        return icons;
+        return bundle;
       })
       .catch(() => {
         inflight = null;
-        return {} as AgentIcons;
+        return { portraits: {}, abilities: {} };
       });
   }
   return inflight;
+}
+
+export function loadAgentIcons(): Promise<AgentIcons> {
+  return loadAgentBundle().then((b) => b.portraits);
+}
+
+export function loadAgentAbilityIcons(): Promise<AgentAbilityIcons> {
+  return loadAgentBundle().then((b) => b.abilities);
 }
 
 export function useAgentIcons(): AgentIcons {
@@ -62,6 +106,18 @@ export function useAgentIcons(): AgentIcons {
   useEffect(() => {
     let live = true;
     loadAgentIcons().then((i) => live && setIcons(i));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return icons;
+}
+
+export function useAgentAbilityIcons(): AgentAbilityIcons {
+  const [icons, setIcons] = useState<AgentAbilityIcons>({});
+  useEffect(() => {
+    let live = true;
+    loadAgentAbilityIcons().then((i) => live && setIcons(i));
     return () => {
       live = false;
     };

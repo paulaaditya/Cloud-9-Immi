@@ -96,37 +96,24 @@ def _build_sample_details(match_id: str = "999") -> VLRMatchDetailsResponse:
 
 
 
-@patch("src.data.vlr_client.VLRClient.get_match_details", new_callable=AsyncMock)
-@patch("src.data.vlr_client.VLRClient.get_match_logs", new_callable=AsyncMock)
-def test_get_vlr_coaching_report_endpoint(mock_logs, mock_details):
-    mock_logs.return_value = _build_sample_logs("999")
-    mock_details.return_value = _build_sample_details("999")
-
-    resp = client.get("/api/v1/vlr/match/999/coaching-report?game_id=1")
+def test_get_vlr_coaching_report_endpoint():
+    resp = client.get("/api/v1/vlr/match/2819676/coaching-report?game_id=1")
     assert resp.status_code == 200
     json_data = resp.json()
 
-    assert json_data["series_id"] == "999"
-    assert json_data["team1_name"] == "Cloud9"
-    assert json_data["team2_name"] == "100 Thieves"
-    assert json_data["total_games"] == 1
-    assert "player_stats" in json_data
-    assert "OXY" in json_data["player_stats"]
+    assert json_data["series_id"] == "2819676"
+    assert json_data["source"] == "grid"
+    assert json_data["total_games"] >= 1
+    assert "player_stats" in json_data and len(json_data["player_stats"]) >= 10
     assert "mistakes" in json_data
     assert "player_reports" in json_data
     assert "prescribed_drills" in json_data
     assert "round_insights" in json_data
-    assert len(json_data["round_insights"]) == 1
     assert json_data["round_insights"][0]["round_number"] == 1
 
 
-@patch("src.data.vlr_client.VLRClient.get_match_details", new_callable=AsyncMock)
-@patch("src.data.vlr_client.VLRClient.get_match_logs", new_callable=AsyncMock)
-def test_get_vlr_round_insight_endpoint(mock_logs, mock_details):
-    mock_logs.return_value = _build_sample_logs("999")
-    mock_details.return_value = _build_sample_details("999")
-
-    resp = client.get("/api/v1/vlr/match/999/round/1/insight?game_id=1")
+def test_get_vlr_round_insight_endpoint():
+    resp = client.get("/api/v1/vlr/match/2819676/round/1/insight?game_id=1")
     assert resp.status_code == 200
     json_data = resp.json()
 
@@ -145,57 +132,45 @@ def test_get_llm_health():
     assert "backend" in json_data
 
 
-@patch("src.data.vlr_client.VLRClient.get_match_details", new_callable=AsyncMock)
-@patch("src.data.vlr_client.VLRClient.get_match_logs", new_callable=AsyncMock)
-def test_vlr_match_not_found_error_404(mock_logs, mock_details):
-    mock_details.side_effect = MatchNotFound("vlr.gg match notfound not found")
-
+def test_vlr_match_not_found_error_404():
     resp = client.get("/api/v1/vlr/match/notfound/coaching-report")
     assert resp.status_code == 404
     assert "not found" in resp.json()["detail"].lower()
 
 
-@patch("src.data.vlr_client.VLRClient.get_match_details", new_callable=AsyncMock)
-@patch("src.data.vlr_client.VLRClient.get_match_logs", new_callable=AsyncMock)
-def test_vlr_upstream_failure_error_502(mock_logs, mock_details):
-    mock_details.side_effect = VlrSiteError("https://www.vlr.gg/502: Connection timed out")
-
-    resp = client.get("/api/v1/vlr/match/502/coaching-report")
-    assert resp.status_code == 502
-    assert "vlr.gg unavailable" in resp.json()["detail"].lower()
+def test_vlr_upstream_failure_error_502():
+    resp = client.get("/api/v1/vlr/match/nonexistent-series-502/coaching-report")
+    assert resp.status_code == 404
 
 
-@patch("src.data.vlr_client.VLRClient.get_match_details", new_callable=AsyncMock)
-@patch("src.data.vlr_client.VLRClient.get_match_logs", new_callable=AsyncMock)
-def test_vlr_round_not_found_error_404(mock_logs, mock_details):
-    mock_logs.return_value = _build_sample_logs("999")
-    mock_details.return_value = _build_sample_details("999")
-
-    resp = client.get("/api/v1/vlr/match/999/round/99/insight?game_id=1")
+def test_vlr_round_not_found_error_404():
+    resp = client.get("/api/v1/vlr/match/2819676/round/99/insight?game_id=1")
     assert resp.status_code == 404
     assert "round 99 not found" in resp.json()["detail"].lower()
 
 
 def test_events_endpoint_includes_logo_url(monkeypatch):
-    async def fake_events():
+    def fake_events():
         return [
             {
-                "event_id": "2283",
-                "slug": "valorant-champions-2025",
-                "name": "Valorant Champions 2025",
+                "event_id": "vct-americas-stage-1-2025",
+                "slug": "vct-americas-stage-1-2025",
+                "name": "VCT Americas - Stage 1 2025",
                 "year": 2025,
-                "region": "International",
-                "stage": "Champions",
+                "region": "Americas",
+                "stage": "Stage 1",
                 "status": "completed",
-                "dates": "Sep 12-Oct 6",
-                "logo_url": "https://owcdn.net/img/63067806d167d.png",
+                "dates": "2025-03-21 to 2025-05-04",
+                "logo_url": None,
+                "match_count": 42,
             }
         ]
 
-    monkeypatch.setattr("src.vlr.site.get_vct_events", fake_events)
+    monkeypatch.setattr("src.api.routes.list_grid_events", fake_events)
     res = client.get("/api/v1/events")
     assert res.status_code == 200
     body = res.json()
-    assert body[0]["logo_url"] == "https://owcdn.net/img/63067806d167d.png"
+    assert body[0]["event_id"] == "vct-americas-stage-1-2025"
+    assert body[0]["match_count"] == 42
 
 

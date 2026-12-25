@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { fetchRoundAnalysis, RoundAnalysis } from "../lib/api";
+import { streamRoundAnalysis, RoundAnalysis } from "../lib/api";
 
 interface AiAnalysisPanelProps {
   seriesId: string;
@@ -16,14 +16,23 @@ export function AiAnalysisPanel({ seriesId, gameIndex, roundNumber }: AiAnalysis
   const key = `${seriesId}:${gameIndex}:${roundNumber}`;
   const [cache, setCache] = useState<Record<string, CacheEntry>>({});
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [streamingText, setStreamingText] = useState<Record<string, string>>({});
 
   const entry = cache[key];
   const isPending = pendingKey === key;
+  const activeStream = streamingText[key];
 
   async function run() {
     setPendingKey(key);
+    setStreamingText((s) => ({ ...s, [key]: "" }));
+    let acc = "";
     try {
-      const result = await fetchRoundAnalysis(seriesId, gameIndex, roundNumber);
+      const result = await streamRoundAnalysis(seriesId, gameIndex, roundNumber, {
+        onToken: (chunk) => {
+          acc += chunk;
+          setStreamingText((s) => ({ ...s, [key]: acc }));
+        },
+      });
       setCache((c) => ({ ...c, [key]: result }));
     } catch (e) {
       setCache((c) => ({
@@ -55,11 +64,15 @@ export function AiAnalysisPanel({ seriesId, gameIndex, roundNumber }: AiAnalysis
         </button>
       </div>
 
-      {isPending && (
-        <p className="text-sm text-slate-500">
-          Running the local model. This can take a minute on first use.
-        </p>
-      )}
+      {isPending ? (
+        activeStream ? (
+          <p className="text-sm text-slate-800 whitespace-pre-wrap">{activeStream}</p>
+        ) : (
+          <p className="text-sm text-slate-500">
+            Wingman is analyzing Round {roundNumber}...
+          </p>
+        )
+      ) : null}
       {!isPending && entry && "error" in entry && (
         <p className="text-sm text-red-700">{entry.error}</p>
       )}

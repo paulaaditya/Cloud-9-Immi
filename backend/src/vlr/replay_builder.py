@@ -2,8 +2,9 @@
 
 from typing import Any, Dict, List, Optional
 
+from src.analytics.map_callouts import annotate_replay_callouts
 from src.models.vlr_models import VLRMatchDetailsResponse, VLRMatchLogsResponse, VLRRound
-from src.vlr.vod_scraper import VlrVodLink
+from src.vlr.vod_scraper import VlrVodLink, parse_youtube_time_s
 from src.vod.round_tracker import RoundTimestamp
 
 _DEFAULT_BOUNDS = {
@@ -224,41 +225,62 @@ def _select_vod_metadata(
     vod_entry: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     chosen: Optional[Dict[str, Any]] = None
+    try:
+        g_idx = int(game_id)
+    except ValueError:
+        g_idx = 1
+
+    match_link: Optional[VlrVodLink] = None
     if vod_links:
-        try:
-            g_idx = int(game_id)
-        except ValueError:
-            g_idx = 1
+        norm_map = (map_name or "").strip().lower()
         match_link = (
-            next((v for v in vod_links if v.get("map_name") == map_name), None)
-            or next((v for v in vod_links if v.get("game_index") == g_idx), None)
-            or vod_links[0]
+            next((v for v in vod_links if (v.get("map_name") or "").lower() == norm_map and norm_map), None)
+            or next(
+                (
+                    v
+                    for v in vod_links
+                    if v.get("game_index") == g_idx and (not norm_map or not (v.get("map_name") or "").strip())
+                ),
+                None,
+            )
+        )
+        if match_link is None and vod_entry is None:
+            first_map = (vod_links[0].get("map_name") or "").strip().lower()
+            if not norm_map or not first_map or first_map == norm_map:
+                match_link = vod_links[0]
+
+    if match_link is not None:
+        url = match_link["url"]
+        r1_start = (
+            float(round_timestamps[0]["vod_start_s"])
+            if round_timestamps
+            else parse_youtube_time_s(url)
         )
         chosen = {
-            "url": match_link["url"],
+            "url": url,
             "title": match_link.get("label") or f"Map {g_idx} - {map_name.title()}",
-            "r1_start_s": round_timestamps[0]["vod_start_s"] if round_timestamps else 0.0,
+            "r1_start_s": r1_start,
             "round_timestamps": list(round_timestamps) if round_timestamps else [],
         }
-    else:
-        entry = vod_entry
-        if entry is not None:
-            merged_ts = list(round_timestamps) if round_timestamps else list(entry.get("round_timestamps") or [])
-            r1_start = float(entry.get("r1_start_s", 0.0))
-            if merged_ts and r1_start == 0.0:
-                r1_start = float(merged_ts[0]["vod_start_s"])
-            chosen = {
-                **entry,
-                "r1_start_s": r1_start,
-                "round_timestamps": merged_ts,
-            }
-        elif round_timestamps:
-            chosen = {
-                "url": "",
-                "title": f"{map_name.title()} VOD",
-                "r1_start_s": round_timestamps[0]["vod_start_s"],
-                "round_timestamps": list(round_timestamps),
-            }
+    elif vod_entry is not None:
+        merged_ts = list(round_timestamps) if round_timestamps else list(vod_entry.get("round_timestamps") or [])
+        r1_start = float(vod_entry.get("r1_start_s", 0.0))
+        if merged_ts and r1_start == 0.0:
+            r1_start = float(merged_ts[0]["vod_start_s"])
+        if r1_start == 0.0 and vod_entry.get("url"):
+            r1_start = parse_youtube_time_s(str(vod_entry["url"]))
+        chosen = {
+            **vod_entry,
+            "r1_start_s": r1_start,
+            "round_timestamps": merged_ts,
+        }
+    elif round_timestamps:
+        chosen = {
+            "url": "",
+            "title": f"{map_name.title()} VOD",
+            "r1_start_s": round_timestamps[0]["vod_start_s"],
+            "round_timestamps": list(round_timestamps),
+        }
     return chosen
 
 
@@ -302,7 +324,7 @@ def build_vlr_replay(
         vod_entry=vod_entry,
     )
 
-    return {
+    return annotate_replay_callouts({
         "series_id": series_id,
         "game_id": game_id,
         "map": map_name,
@@ -310,4 +332,4 @@ def build_vlr_replay(
         "teams": teams,
         "vod": vod,
         "rounds": rounds,
-    }
+    })

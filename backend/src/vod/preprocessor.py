@@ -25,6 +25,7 @@ class VodAnalysis(TypedDict):
     round_nudges: Dict[int, float]
     minimap_windows: List[Tuple[float, float]]  # [(start_s, end_s), ...]
     round_timestamps: NotRequired[List[Dict[str, Any]]]
+    youtube_url: NotRequired[str]
 
 
 def analysis_cache_path(series_id: str, map_name: str) -> Path:
@@ -64,6 +65,8 @@ def load_vod_analysis(series_id: str, map_name: str) -> Optional[VodAnalysis]:
         )
         if "round_timestamps" in raw:
             out["round_timestamps"] = _parse_round_timestamps(raw.get("round_timestamps"))
+        if isinstance(raw.get("youtube_url"), str) and raw["youtube_url"].strip():
+            out["youtube_url"] = raw["youtube_url"].strip()
         return out
     except Exception as exc:
         log.warning("Corrupt VOD analysis cache at %s: %s", path, exc)
@@ -84,6 +87,8 @@ def save_vod_analysis(series_id: str, map_name: str, analysis: VodAnalysis) -> N
     }
     if "round_timestamps" in analysis:
         data["round_timestamps"] = [dict(rt) for rt in analysis.get("round_timestamps", [])]
+    if analysis.get("youtube_url"):
+        data["youtube_url"] = analysis["youtube_url"]
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
@@ -310,6 +315,8 @@ def extract_frames_from_youtube(
     top_left_fraction: float = 0.15,
     crop_region: str = "top_left",
     workers: int = 6,
+    start_s: float = 0.0,
+    end_s: Optional[float] = None,
 ) -> list[tuple[float, np.ndarray]]:
     """Extract HUD crops from a YouTube VOD at sample_fps without downloading the whole video.
 
@@ -328,7 +335,13 @@ def extract_frames_from_youtube(
         return fresh["url"], dict(fresh.get("http_headers") or {})
 
     step_s = 1.0 / max(sample_fps, 1e-6)
-    targets = [i * step_s for i in range(int(duration_s // step_s) + 1)] if duration_s > 0 else []
+    hi_s = min(duration_s, end_s) if end_s is not None and duration_s > 0 else (end_s if end_s is not None else duration_s)
+    lo_s = max(0.0, float(start_s))
+    targets: list[float] = []
+    cur_t = lo_s
+    while hi_s > lo_s and cur_t <= hi_s + 1e-6:
+        targets.append(round(cur_t, 3))
+        cur_t += step_s
 
     def sample_range(chunk: list[float]) -> list[tuple[float, np.ndarray]]:
         # One reader + container per worker: PyAV containers are not thread-safe, and network waits

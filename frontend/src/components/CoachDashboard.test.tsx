@@ -212,12 +212,12 @@ describe("Coach page layout", () => {
     });
   });
 
-  it("shows brand, match button, map tabs and stats nav in the header", async () => {
+  it("shows brand, map tabs and stats nav in the header without match swap dropdown", async () => {
     await act(async () => {
       render(<CoachDashboardPage />);
     });
     expect(screen.getByText("CLOUD9")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /change match/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /change match/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /map 1: ascent/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /map 2: bind/i })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Stats" })).toBeInTheDocument();
@@ -231,17 +231,6 @@ describe("Coach page layout", () => {
     });
     expect(screen.queryByRole("combobox", { name: /select series/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/live telemetry/i)).not.toBeInTheDocument();
-  });
-
-  it("opens the match picker as a floating dialog and switches matches", async () => {
-    await act(async () => {
-      render(<CoachDashboardPage />);
-    });
-    fireEvent.click(screen.getByRole("button", { name: /change match/i }));
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(within(dialog).getByRole("list")).getByText("KOI"));
-    expect(useCoachStore.getState().selectedSeriesId).toBe("167348");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("opens the newest Cloud9 match from the vlr.gg list when nothing is selected", async () => {
@@ -306,7 +295,7 @@ describe("Coach page layout", () => {
       if (urlStr.includes("/featured-series")) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve(TEST_SERIES) });
       }
-      if (urlStr.includes("/api/v1/vlr/match/") && urlStr.includes("/replay")) {
+      if (urlStr.includes("/api/v1/series/") && urlStr.includes("/replay")) {
         return Promise.resolve({
           ok: true,
           json: () =>
@@ -321,6 +310,11 @@ describe("Coach page layout", () => {
               map: "ascent",
               bounds: { min: { x: -5000, y: -11000 }, max: { x: 8000, y: 2000 } },
               teams: { T1: "Cloud9", T2: "Sentinels" },
+              vod: {
+                url: "https://www.youtube.com/watch?v=m5MbUbRjjU0",
+                title: "Cloud9 vs Sentinels",
+                channel: "VCT Americas",
+              },
               rounds: [
                 {
                   n: 1,
@@ -363,6 +357,7 @@ describe("Coach page layout", () => {
       expect(await screen.findByTestId("series-score")).toHaveTextContent(/Cloud9\s*0\s*–\s*2\s*Sentinels/);
       expect(screen.getByTestId("map-score")).toHaveTextContent(/9\s*:\s*13/);
       expect(screen.getByTestId("vlr-replay-canvas")).toBeInTheDocument();
+      expect(screen.queryByTestId("vod-sync-panel")).not.toBeInTheDocument();
       expect(screen.getByText(/VCT Americas - Stage 1 2025/i)).toBeInTheDocument();
       expect(screen.getByTestId("vlr-replay-container")).toHaveClass("overflow-hidden");
     } finally {
@@ -382,7 +377,7 @@ describe("Coach page layout", () => {
       if (urlStr.includes("/featured-series")) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve(TEST_SERIES) } as Response);
       }
-      if (urlStr.includes("/api/v1/vlr/match/") && urlStr.includes("/replay")) {
+      if (urlStr.includes("/api/v1/series/") && urlStr.includes("/replay")) {
         return pendingReplay;
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve(TEST_REPORT) } as Response);

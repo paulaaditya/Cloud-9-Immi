@@ -126,6 +126,13 @@ function ensureYouTubeIframeApi(): Promise<void> {
   return ytApiPromise;
 }
 
+export interface VodSeekRequest {
+  roundN: number;
+  t: number;
+  nonce: number;
+  autoPlay?: boolean;
+}
+
 export interface VodSyncPanelProps {
   seriesId: string;
   gameId: string;
@@ -136,14 +143,16 @@ export interface VodSyncPanelProps {
   t: number;
   playing: boolean;
   speed: number;
+  seekRequest?: VodSeekRequest | null;
   onSeekReplay: (roundN: number, t: number) => void;
   onPlayingChange: (playing: boolean) => void;
   onVodTimeChange?: (sec: number | null) => void;
   /**
-   * Fires true when a ready YouTube player is acting as the master clock (vods.space-style):
+   * Fires true when a ready video player is acting as the master clock (vods.space-style):
    * replay time is derived from the video's currentTime, so the host must stop its own timer.
    */
   onVideoClockChange?: (active: boolean) => void;
+  onCalibrationChange?: (cal: VodCalibration) => void;
   mediaOverlay?: React.ReactNode;
   mapName?: string;
   mapBounds?: ReplayData["bounds"];
@@ -162,7 +171,7 @@ const OUTBOUND_ECHO_GUARD_MS = 1200;
 const YOUTUBE_JUMP_THRESHOLD_S = 0.75;
 // YouTube's getCurrentTime() is interpolated per call, so polling at ~30Hz yields a smooth master clock.
 const YOUTUBE_POLL_MS = 33;
-const ECHO_MATCH_EPS_S = 0.05;
+const ECHO_MATCH_EPS_S = 0.25;
 // Extra time we keep waiting for a queued seek while YouTube is still buffering (state 3).
 const SEEK_BUFFER_GRACE_MS = 4000;
 const ECHO_HISTORY = 6;
@@ -196,10 +205,12 @@ export function VodSyncPanel({
   t,
   playing,
   speed,
+  seekRequest,
   onSeekReplay,
   onPlayingChange,
   onVodTimeChange,
   onVideoClockChange,
+  onCalibrationChange,
   mediaOverlay,
   mapName,
   mapBounds,
@@ -244,15 +255,50 @@ export function VodSyncPanel({
   const [localFileName, setLocalFileName] = useState<string | null>(null);
   const [syncEnabled, setSyncEnabled] = useState<boolean>(true);
   const [ytOriginParam, setYtOriginParam] = useState<string | null>(null);
-  const [ytAttachNonce, setYtAttachNonce] = useState<number>(0);
   const [ytReady, setYtReady] = useState<boolean>(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [vodDurationS, setVodDurationS] = useState<number | null>(null);
   const [livePhase, setLivePhase] = useState<VodPhase>("live");
   const [detectingRounds, setDetectingRounds] = useState<boolean>(false);
-  const ytRetryAttemptedRef = useRef<boolean>(false);
-  const ytLoadTimerRef = useRef<number | null>(null);
   const syncFeedbackTimerRef = useRef<number | null>(null);
+  const pendingRoundLockRef = useRef<{ roundN: number; until: number } | null>(null);
+  const pollSuppressUntilRef = useRef<number>(0);
+  const playRetryTimerRef = useRef<number | null>(null);
+  const lastSeekNonceRef = useRef<number | null>(null);
+  const pendingEchoRoundRef = useRef<{ roundN: number; until: number } | null>(null);
+
+  const stopPlayRetry = useCallback(() => {
+    if (playRetryTimerRef.current !== null) {
+      window.clearInterval(playRetryTimerRef.current);
+      playRetryTimerRef.current = null;
+    }
+  }, []);
+
+  const startPlayRetry = useCallback(() => {
+    stopPlayRetry();
+    if (!ytPlayerRef.current) return;
+    let tries = 0;
+    const attempt = () => {
+      const yt = ytPlayerRef.current;
+      if (!yt || tries >= 10) {
+        stopPlayRetry();
+        return;
+      }
+      tries += 1;
+      try {
+        if (typeof yt.getPlayerState === "function" && yt.getPlayerState() === 1) {
+          stopPlayRetry();
+          return;
+        }
+        suppressPlayStateUntilRef.current = Date.now() + PLAY_STATE_SUPPRESS_MS;
+        yt.playVideo?.();
+      } catch {
+        // Ignore unready YT player state while retrying playback
+      }
+    };
+    attempt();
+    playRetryTimerRef.current = window.setInterval(attempt, 100);
+  }, [stopPlayRetry]);
 
   useEffect(() => {
     const origin = window.location?.origin;
@@ -308,6 +354,7 @@ export function VodSyncPanel({
   );
 
   const resetSyncTracking = useCallback(() => {
+    stopPlayRetry();
     lastPlayRef.current = null;
     lastRateRef.current = null;
     lastRoundNRef.current = null;
@@ -317,14 +364,20 @@ export function VodSyncPanel({
     outboundLockUntilRef.current = 0;
     outboundTargetRef.current = null;
     pendingSyncRef.current = null;
+    pendingRoundLockRef.current = null;
+    pollSuppressUntilRef.current = 0;
+    pendingEchoRoundRef.current = null;
     echoesRef.current = [];
-  }, []);
+  }, [stopPlayRetry]);
 
   const pushReplayFromVod = useCallback((targetRoundN: number, targetT: number) => {
     const echoes = echoesRef.current;
     echoes.push({ roundN: targetRoundN, t: targetT });
     if (echoes.length > ECHO_HISTORY) echoes.splice(0, echoes.length - ECHO_HISTORY);
-    lastRoundNRef.current = targetRoundN;
+    // Guard intermediate React/Zustand render where prop roundN hasn't flipped to targetRoundN yet.
+    if (targetRoundN !== latestRef.current.roundN) {
+      pendingEchoRoundRef.current = { roundN: targetRoundN, until: Date.now() + 500 };
+    }
     prevDrivenTRef.current = targetT;
     latestRef.current.onSeekReplay(targetRoundN, targetT);
   }, []);
@@ -373,21 +426,22 @@ export function VodSyncPanel({
   }, [seriesId, gameId, vodMeta?.url, vodMeta?.r1_start_s, vodNudgesKey, vodTimestampsKey]);
 
   useEffect(() => {
+    onCalibrationChange?.(cal);
+  }, [cal, onCalibrationChange]);
+
+  useEffect(() => {
     return () => {
+      stopPlayRetry();
       if (localBlobUrlRef.current) {
         URL.revokeObjectURL?.(localBlobUrlRef.current);
         localBlobUrlRef.current = null;
-      }
-      if (ytLoadTimerRef.current !== null) {
-        window.clearTimeout(ytLoadTimerRef.current);
-        ytLoadTimerRef.current = null;
       }
       if (syncFeedbackTimerRef.current !== null) {
         window.clearTimeout(syncFeedbackTimerRef.current);
         syncFeedbackTimerRef.current = null;
       }
     };
-  }, []);
+  }, [stopPlayRetry]);
 
   const updateCal = useCallback(
     (updater: (prev: VodCalibration) => VodCalibration) => {
@@ -406,11 +460,6 @@ export function VodSyncPanel({
 
   useEffect(() => {
     resetSyncTracking();
-    ytRetryAttemptedRef.current = false;
-    if (ytLoadTimerRef.current !== null) {
-      window.clearTimeout(ytLoadTimerRef.current);
-      ytLoadTimerRef.current = null;
-    }
     setVodDurationS(null);
     setLivePhase("live");
   }, [localVideoUrl, youtubeId, resetSyncTracking]);
@@ -442,17 +491,7 @@ export function VodSyncPanel({
   );
 
   const handleIframeLoad = useCallback(() => {
-    if (ytReadyRef.current || ytRetryAttemptedRef.current) return;
-    if (ytLoadTimerRef.current !== null) {
-      window.clearTimeout(ytLoadTimerRef.current);
-    }
-    ytLoadTimerRef.current = window.setTimeout(() => {
-      ytLoadTimerRef.current = null;
-      if (!ytReadyRef.current && !ytRetryAttemptedRef.current) {
-        ytRetryAttemptedRef.current = true;
-        setYtAttachNonce((n) => n + 1);
-      }
-    }, 800);
+    // Wait for official YouTube IFrame API onReady rather than destroying and re-attaching at 800ms.
   }, []);
 
   const getVideoTime = useCallback((): number | null => {
@@ -495,11 +534,14 @@ export function VodSyncPanel({
           Math.abs(cur - targetSec) > DRIFT_RESYNC_THRESHOLD_S;
 
         if (needsSeek) {
-          const lockUntil = Date.now() + OUTBOUND_ECHO_GUARD_MS;
-          outboundLockUntilRef.current = lockUntil;
-          outboundTargetRef.current = targetSec;
-          seekRetriesRef.current = 0;
-          vid.currentTime = targetSec;
+          if (Math.abs(cur - targetSec) > 0.05) {
+            const lockUntil = Date.now() + OUTBOUND_ECHO_GUARD_MS;
+            outboundLockUntilRef.current = lockUntil;
+            outboundTargetRef.current = targetSec;
+            seekRetriesRef.current = 0;
+            lastPolledYtTimeRef.current = null;
+            vid.currentTime = targetSec;
+          }
           latestRef.current.onVodTimeChange?.(targetSec);
         } else {
           latestRef.current.onVodTimeChange?.(cur);
@@ -558,13 +600,14 @@ export function VodSyncPanel({
             outboundLockUntilRef.current = lockUntil;
             outboundTargetRef.current = targetSec;
             seekRetriesRef.current = 0;
+            lastPolledYtTimeRef.current = null;
             yt.seekTo(targetSec, true);
             latestRef.current.onVodTimeChange?.(targetSec);
           } else {
             latestRef.current.onVodTimeChange?.(cur);
           }
           if (rateChanged) {
-            yt.setPlaybackRate?.(rate);
+            yt.setPlaybackRate?.(Math.min(2, Math.max(0.25, rate)));
           }
           if (playChanged) {
             const ytState = typeof yt.getPlayerState === "function" ? yt.getPlayerState() : undefined;
@@ -614,10 +657,6 @@ export function VodSyncPanel({
           events: {
             onReady: (ev) => {
               if (cancelled) return;
-              if (ytLoadTimerRef.current !== null) {
-                window.clearTimeout(ytLoadTimerRef.current);
-                ytLoadTimerRef.current = null;
-              }
               ytPlayerRef.current = ev.target;
               ytReadyRef.current = true;
               setYtReady(true);
@@ -689,28 +728,61 @@ export function VodSyncPanel({
     });
     return () => {
       cancelled = true;
+      stopPlayRetry();
       ytReadyRef.current = false;
       setYtReady(false);
       pendingSyncRef.current = null;
-      if (ytLoadTimerRef.current !== null) {
-        window.clearTimeout(ytLoadTimerRef.current);
-        ytLoadTimerRef.current = null;
-      }
       (ytPlayerRef.current ?? pendingPlayer)?.destroy?.();
       ytPlayerRef.current = null;
     };
-    // Only re-create YT.Player when the video ID, resolved client origin, or attach nonce changes
+    // Only re-create YT.Player when the video ID or resolved client origin changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [youtubeId, ytOriginParam, ytAttachNonce]);
+  }, [youtubeId, ytOriginParam]);
 
   const timingRound = useMemo(() => rounds.find((r) => r.n === roundN), [rounds, roundN]);
 
-  // Replay -> VOD sync
+  // Replay -> VOD sync (handles explicit seekRequest atomically before passive prop-sync)
   useEffect(() => {
     if (!syncEnabled) {
       lastSyncEnabledRef.current = false;
       resetSyncTracking();
       return;
+    }
+    const hasNewSeekReq = Boolean(seekRequest && seekRequest.nonce !== lastSeekNonceRef.current);
+    if (hasNewSeekReq && seekRequest) {
+      lastSeekNonceRef.current = seekRequest.nonce;
+      pendingRoundLockRef.current = { roundN: seekRequest.roundN, until: Date.now() + 3500 };
+      pollSuppressUntilRef.current = Date.now() + 2500;
+      lastPolledYtTimeRef.current = null;
+      echoesRef.current = [];
+      const reqRound = rounds.find((r) => r.n === seekRequest.roundN);
+      const reqOffsetS = effectiveRoundOffsetS(seekRequest.roundN, rounds, roundOffsetS);
+      const reqTarget = mapReplayToVod(
+        rounds,
+        seekRequest.roundN,
+        reqOffsetS,
+        seekRequest.t,
+        cal,
+        reqRound?.vod_start_s
+      );
+      const shouldPlay = seekRequest.autoPlay ?? playing;
+      driveVideo(reqTarget, shouldPlay, speed, seekRequest.roundN, cal, seekRequest.t, true);
+      if (seekRequest.autoPlay) {
+        startPlayRetry();
+      } else {
+        stopPlayRetry();
+      }
+      return;
+    }
+    if (
+      pendingEchoRoundRef.current &&
+      roundN !== pendingEchoRoundRef.current.roundN &&
+      Date.now() < pendingEchoRoundRef.current.until
+    ) {
+      return; // wait for controlled externalRound prop to commit before driving video
+    }
+    if (pendingEchoRoundRef.current?.roundN === roundN) {
+      pendingEchoRoundRef.current = null;
     }
     const target = mapReplayToVod(rounds, roundN, roundOffsetS, t, cal, timingRound?.vod_start_s);
     const isEcho = echoesRef.current.some(
@@ -725,12 +797,28 @@ export function VodSyncPanel({
       echoesRef.current = [];
     }
     driveVideo(target, playing, speed, roundN, cal, t);
-  }, [syncEnabled, roundN, roundOffsetS, rounds, t, playing, speed, cal, timingRound?.vod_start_s, driveVideo, resetSyncTracking]);
+  }, [
+    syncEnabled,
+    seekRequest,
+    roundN,
+    roundOffsetS,
+    rounds,
+    t,
+    playing,
+    speed,
+    cal,
+    timingRound?.vod_start_s,
+    driveVideo,
+    resetSyncTracking,
+    startPlayRetry,
+    stopPlayRetry,
+  ]);
 
   const maybeReverseSync = useCallback(
     (cur: number, playerState?: number, isYouTube?: boolean) => {
       onVodTimeChange?.(cur);
       if (isYouTube && playerState === -1) return; // YT unstarted
+      if (Date.now() < pollSuppressUntilRef.current) return;
       if (isSeekInFlight(cur, playerState)) return;
       let activeYtScrub = false;
       if (isYouTube) {
@@ -744,14 +832,21 @@ export function VodSyncPanel({
           activeYtScrub = true;
         }
       }
-      if (!playing && !isCalibrationActive(cal) && !activeYtScrub) return;
+      if (!playing && !isCalibrationActive(cal) && !activeYtScrub && !(Boolean(localVideoUrl) && cur > 0)) return;
       const pos = resolveVodMoment(cur, rounds, cal);
       if (!pos) return;
+      if (pendingRoundLockRef.current) {
+        if (Date.now() > pendingRoundLockRef.current.until) {
+          pendingRoundLockRef.current = null;
+        } else if (pos.roundN !== pendingRoundLockRef.current.roundN) {
+          return; // hold selected round until sought VOD position catches up
+        } else {
+          pendingRoundLockRef.current = null;
+        }
+      }
       setLivePhase(pos.phase);
 
-      if (isYouTube) {
-        // The YouTube player is the master clock: follow it continuously (tiny epsilon only to
-        // avoid redundant renders while paused or sitting in a buy phase at t=0).
+      if (isYouTube || Boolean(localVideoUrl)) {
         if (pos.roundN !== roundN || Math.abs(pos.t - t) > 0.02) {
           pushReplayFromVod(pos.roundN, pos.t);
         }
@@ -763,7 +858,7 @@ export function VodSyncPanel({
         pushReplayFromVod(pos.roundN, pos.t);
       }
     },
-    [cal, isCalibrationActive, isSeekInFlight, onVodTimeChange, playing, pushReplayFromVod, roundN, roundOffsetS, rounds, t]
+    [cal, isCalibrationActive, isSeekInFlight, localVideoUrl, onVodTimeChange, playing, pushReplayFromVod, roundN, roundOffsetS, rounds, t]
   );
 
   // Poll YouTube player for user-initiated VOD scrubs & media clock alignment
@@ -787,7 +882,7 @@ export function VodSyncPanel({
     return () => window.clearInterval(id);
   }, [syncEnabled, youtubeId, localVideoUrl, maybeReverseSync]);
 
-  const videoClockActive = syncEnabled && Boolean(youtubeId) && !localVideoUrl && ytReady;
+  const videoClockActive = syncEnabled && ((Boolean(youtubeId) && ytReady) || Boolean(localVideoUrl));
   useEffect(() => {
     onVideoClockChange?.(videoClockActive);
   }, [videoClockActive, onVideoClockChange]);
@@ -891,8 +986,7 @@ export function VodSyncPanel({
       showSyncFeedback("Load the VOD first");
       return;
     }
-    const nudge = effectiveNudge(roundN, cal.roundNudges);
-    const start = Math.max(0, Number((cur - nudge).toFixed(2)));
+    const start = Math.max(0, Number(cur.toFixed(2)));
     const duration = timingRound?.duration ?? 100;
     const roundTimestamps = [
       ...(cal.roundTimestamps ?? []).filter((rt) => rt.round_n !== roundN),
@@ -901,12 +995,17 @@ export function VodSyncPanel({
     const firstRoundN = rounds.length > 0 ? Math.min(...rounds.map((r) => r.n)) : 1;
     // The replay jumps to the start of the stamped round; mark it as an echo so the video stays put.
     echoesRef.current = [{ roundN, t: 0 }];
-    updateCal((prev) => ({
-      ...prev,
-      calibrated: true,
-      roundTimestamps,
-      ...(roundN === firstRoundN ? { r1VodStartS: start } : {}),
-    }));
+    updateCal((prev) => {
+      const nextNudges = { ...prev.roundNudges };
+      delete nextNudges[roundN];
+      return {
+        ...prev,
+        calibrated: true,
+        roundNudges: nextNudges,
+        roundTimestamps,
+        ...(roundN === firstRoundN ? { r1VodStartS: start } : {}),
+      };
+    });
     latestRef.current.onSeekReplay(roundN, 0);
     showSyncFeedback(`Stamped R${roundN} start at ${clock(cur)}`);
   };
@@ -955,6 +1054,15 @@ export function VodSyncPanel({
   };
 
   const formatSigned = (sec: number) => `${sec >= 0 ? "+" : ""}${sec.toFixed(1)}s`;
+
+  const initialStartRef = useRef<{ id: string | null; start: number }>({ id: null, start: 0 });
+  if (initialStartRef.current.id !== youtubeId) {
+    initialStartRef.current = {
+      id: youtubeId,
+      start: cal.r1VodStartS > 0 ? Math.floor(cal.r1VodStartS) : Math.floor(parseYouTubeTimeParam(activeUrl)),
+    };
+  }
+  const ytStartParam = initialStartRef.current.start > 0 ? `&start=${initialStartRef.current.start}` : "";
 
   return (
     <section
@@ -1066,7 +1174,7 @@ export function VodSyncPanel({
               width={640}
               height={360}
               style={{ width: "100%", height: "100%" }}
-              src={`https://www.youtube.com/embed/${youtubeId}?enablejsapi=1&rel=0&playsinline=1${ytOriginParam}`}
+              src={`https://www.youtube.com/embed/${youtubeId}?enablejsapi=1&rel=0&playsinline=1${ytStartParam}${ytOriginParam}`}
               onLoad={handleIframeLoad}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
@@ -1077,7 +1185,7 @@ export function VodSyncPanel({
           )
         ) : (
           <div className="flex h-full w-full items-center justify-center px-4 text-center text-xs text-slate-400">
-            Paste a YouTube VOD URL or load a local MP4/WebM file below to sync with the 2D replay.
+            Paste a YouTube VOD URL or load a local MP4/WebM file above to calibrate and scrub VOD rounds.
           </div>
         )}
         {mediaOverlay}

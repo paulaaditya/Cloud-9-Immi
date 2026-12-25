@@ -281,13 +281,14 @@ export function spikeStateAt(round: ReplayRound, t: number): SpikeLiveState {
 
   for (const ev of events) {
     if (ev.t > t) break;
+    const evType = ev.type ?? ev.kind;
     const xy: XY | undefined = ev.x != null && ev.y != null ? [ev.x, ev.y] : undefined;
-    if (ev.type === "pickup") {
+    if (evType === "pickup") {
       const livePos = ev.pid ? positionAt(round, ev.pid, t) : null;
       cur = { state: "carried", pid: ev.pid ?? undefined, xy: livePos ?? xy };
-    } else if (ev.type === "drop") {
+    } else if (evType === "drop") {
       cur = { state: "dropped", pid: ev.pid ?? undefined, xy };
-    } else if (ev.type === "plant") {
+    } else if (evType === "plant") {
       plantedAt = ev.t;
       plantedXY = xy ?? (round.plant ? [round.plant.x, round.plant.y] : undefined);
       cur = {
@@ -296,16 +297,16 @@ export function spikeStateAt(round: ReplayRound, t: number): SpikeLiveState {
         xy: plantedXY,
         plantRemaining: Math.max(0, SPIKE_DETONATION_SECONDS - (t - ev.t)),
       };
-    } else if (ev.type === "defuse_start") {
+    } else if (evType === "defuse_start") {
       defusing = true;
       defuserPid = ev.pid ?? undefined;
-    } else if (ev.type === "defuse_stop") {
+    } else if (evType === "defuse_stop") {
       defusing = false;
       defuserPid = undefined;
-    } else if (ev.type === "defuse") {
+    } else if (evType === "defuse") {
       defusing = false;
       cur = { state: "defused", pid: ev.pid ?? undefined, xy: xy ?? plantedXY };
-    } else if (ev.type === "explode") {
+    } else if (evType === "explode") {
       defusing = false;
       cur = { state: "exploded", pid: ev.pid ?? undefined, xy: xy ?? plantedXY };
     }
@@ -368,3 +369,203 @@ export function activeCastsAt(round: ReplayRound, t: number, durationSec = 2.0):
 
 export const clock = (t: number) =>
   `${Math.floor(Math.max(0, t) / 60)}:${String(Math.floor(Math.max(0, t) % 60)).padStart(2, "0")}`;
+
+export interface VlrFeedEvent {
+  idx: number;
+  t: number;
+  type: "kill" | "plant" | "defuse";
+  by: string;
+  vid?: string;
+  ktid?: string | null;
+  vtid?: string | null;
+  weapon?: string | null;
+  weapon_icon?: string | null;
+  weapon_kind?: "weapon" | "ability" | "cause" | null;
+  kx?: number | null;
+  ky?: number | null;
+  vx?: number | null;
+  vy?: number | null;
+  x?: number | null;
+  y?: number | null;
+  loc?: string | null;
+  from_loc?: string | null;
+}
+
+export interface VlrSnapshotState {
+  eventIdx: number;
+  activeEvent: VlrFeedEvent | null;
+  living: Array<{ id: string; xy: XY; isActor: boolean; aim?: { dx: number; dy: number } }>;
+  priorDeaths: Array<{ id: string; xy: XY; tid?: string | null }>;
+  currentVictim?: { id: string; xy: XY; tid?: string | null };
+  killLine?: { from: XY; to: XY; tid?: string | null };
+  spike: {
+    state: "none" | "planted" | "defused" | "exploded";
+    xy?: XY;
+    ghosted: boolean;
+    plantRemaining?: number;
+  };
+}
+
+/** Chronological round events (kills, plants, defuses) preserving discrete array order. */
+export function buildRoundFeedEvents(round: ReplayRound): VlrFeedEvent[] {
+  if (Array.isArray(round.events) && round.events.length > 0) {
+    return [...round.events].sort((a, b) => a.idx - b.idx);
+  }
+  const items: Array<VlrFeedEvent & { order: number }> = [];
+  for (let i = 0; i < round.kills.length; i++) {
+    const k = round.kills[i];
+    items.push({
+      idx: k.ev ?? -1,
+      order: i,
+      t: k.t,
+      type: "kill",
+      by: k.kid,
+      vid: k.vid,
+      ktid: k.ktid,
+      vtid: k.vtid,
+      weapon: k.weapon,
+      weapon_icon: k.weapon_icon,
+      weapon_kind: k.weapon_kind,
+      kx: k.kx,
+      ky: k.ky,
+      vx: k.vx,
+      vy: k.vy,
+      ...(k.victim_loc ? { loc: k.victim_loc } : {}),
+      ...(k.killer_loc ? { from_loc: k.killer_loc } : {}),
+    });
+  }
+  if (round.plant) {
+    items.push({
+      idx: -1,
+      order: 1000,
+      t: round.plant.t,
+      type: "plant",
+      by: round.plant.pid,
+      ktid: round.plant.tid,
+      x: round.plant.x,
+      y: round.plant.y,
+      ...(round.plant.loc ?? round.plant.site ? { loc: round.plant.loc ?? round.plant.site } : {}),
+    });
+  }
+  if (round.defuse) {
+    items.push({
+      idx: -1,
+      order: 1001,
+      t: round.defuse.t,
+      type: "defuse",
+      by: round.defuse.pid,
+      ktid: round.defuse.tid ?? null,
+      x: round.defuse.x,
+      y: round.defuse.y,
+      ...(round.defuse.loc ? { loc: round.defuse.loc } : {}),
+    });
+  }
+  items.sort((a, b) => (a.t !== b.t ? a.t - b.t : a.order - b.order));
+  return items.map((item, idx) => ({ ...item, idx: item.idx >= 0 ? item.idx : idx }));
+}
+
+/** Active 0-based event index into buildRoundFeedEvents(round) at round time t. */
+export function eventIndexAtTime(round: ReplayRound, t: number): number {
+  const feed = buildRoundFeedEvents(round);
+  if (feed.length === 0) return 0;
+  let best = 0;
+  for (let i = 0; i < feed.length; i++) {
+    if (feed[i].t <= t + 1e-3) best = i;
+    else break;
+  }
+  return best;
+}
+
+/** Discrete vlr.gg 2D minimap state at eventIdx (keyed by event index rather than timestamp). */
+export function snapshotStateAtEvent(round: ReplayRound, eventIdx: number): VlrSnapshotState {
+  const feed = buildRoundFeedEvents(round);
+  if (feed.length === 0) {
+    return { eventIdx: 0, activeEvent: null, living: [], priorDeaths: [], spike: { state: "none", ghosted: false } };
+  }
+  const idx = Math.max(0, Math.min(feed.length - 1, eventIdx));
+  const activeEvent = feed[idx];
+
+  const frame =
+    round.frames.find((f) => f.ev === activeEvent.idx) ??
+    round.frames[idx] ??
+    round.frames.filter((f) => f.t <= activeEvent.t).pop() ??
+    round.frames[0];
+
+  const aimByPid = new Map<string, { dx: number; dy: number }>();
+  for (const a of round.aims) {
+    if (a.ev !== undefined) {
+      if (a.ev === activeEvent.idx) aimByPid.set(a.pid, { dx: a.dx, dy: a.dy });
+    } else if (a.t === activeEvent.t) {
+      aimByPid.set(a.pid, { dx: a.dx, dy: a.dy });
+    }
+  }
+
+  const living: VlrSnapshotState["living"] = [];
+  if (frame) {
+    for (const [pid, xy] of Object.entries(frame.p)) {
+      const isActor = activeEvent.by === pid && activeEvent.by !== activeEvent.vid;
+      living.push({
+        id: pid,
+        xy,
+        isActor,
+        aim: aimByPid.get(pid),
+      });
+    }
+  }
+
+  const priorDeaths: VlrSnapshotState["priorDeaths"] = [];
+  for (let i = 0; i < idx; i++) {
+    const ev = feed[i];
+    if (ev.type === "kill" && ev.vid && ev.vx != null && ev.vy != null) {
+      priorDeaths.push({ id: ev.vid, xy: [ev.vx, ev.vy], tid: ev.vtid });
+    }
+  }
+
+  let currentVictim: VlrSnapshotState["currentVictim"];
+  let killLine: VlrSnapshotState["killLine"];
+  if (activeEvent.type === "kill" && activeEvent.vid && activeEvent.vx != null && activeEvent.vy != null) {
+    currentVictim = { id: activeEvent.vid, xy: [activeEvent.vx, activeEvent.vy], tid: activeEvent.vtid };
+    if (activeEvent.kx != null && activeEvent.ky != null) {
+      killLine = {
+        from: [activeEvent.kx, activeEvent.ky],
+        to: [activeEvent.vx, activeEvent.vy],
+        tid: activeEvent.ktid,
+      };
+    }
+  }
+
+  const defuseIdx = feed.findIndex((e) => e.type === "defuse");
+  const plantIdx = feed.findIndex((e) => e.type === "plant");
+  const boomMatchIdx = typeof round.boom === "number" ? feed.findIndex((e) => e.idx >= round.boom!) : -1;
+  const rawBoom = boomMatchIdx >= 0 ? boomMatchIdx : feed.length;
+  const boomCutoff = defuseIdx >= 0 ? Math.min(rawBoom, defuseIdx) : rawBoom;
+
+  let spike: VlrSnapshotState["spike"] = { state: "none", ghosted: false };
+  if (plantIdx >= 0 && idx >= plantIdx) {
+    const pev = feed[plantIdx];
+    const pxy: XY | undefined =
+      pev.x != null && pev.y != null
+        ? [pev.x, pev.y]
+        : round.plant
+          ? [round.plant.x, round.plant.y]
+          : undefined;
+    const isDefused = defuseIdx >= 0 && idx >= defuseIdx;
+    const isExploded = !isDefused && idx >= boomCutoff;
+    spike = {
+      state: isDefused ? "defused" : isExploded ? "exploded" : "planted",
+      xy: pxy,
+      ghosted: idx >= boomCutoff,
+      plantRemaining: !isDefused && !isExploded ? Math.max(0, SPIKE_DETONATION_SECONDS - (activeEvent.t - pev.t)) : undefined,
+    };
+  }
+
+  return {
+    eventIdx: idx,
+    activeEvent,
+    living,
+    priorDeaths,
+    currentVictim,
+    killLine,
+    spike,
+  };
+}

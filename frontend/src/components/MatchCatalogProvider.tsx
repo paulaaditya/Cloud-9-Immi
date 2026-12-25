@@ -5,31 +5,42 @@ import { usePathname, useRouter } from "next/navigation";
 import { fetchFeaturedSeries } from "../lib/api";
 import { useCoachStore } from "../store/coachStore";
 import { FeaturedSeries } from "../types/api";
-import { GameSelectionTool } from "./GameSelectionTool";
+
+export interface HeaderSeriesScore {
+  team1: string;
+  team2: string;
+  team1Maps: number;
+  team2Maps: number;
+}
 
 export interface MatchCatalogContextValue {
   series: FeaturedSeries[];
   seriesLoading: boolean;
   seriesError: string | null;
-  isPickerOpen: boolean;
-  openPicker: () => void;
-  closePicker: () => void;
   selectMatch: (seriesId: string) => void;
+  hasGlobalHeader: boolean;
+  headerSeriesScore: HeaderSeriesScore | undefined;
+  setHeaderSeriesScore: (score: HeaderSeriesScore | undefined) => void;
 }
 
 const MatchCatalogContext = createContext<MatchCatalogContextValue | null>(null);
 
-export function MatchCatalogProvider({ children }: { children: React.ReactNode }) {
+export function MatchCatalogProvider({
+  children,
+  hasGlobalHeader = false,
+}: {
+  children: React.ReactNode;
+  hasGlobalHeader?: boolean;
+}) {
   const pathname = usePathname() ?? "";
   const router = useRouter();
-  const selectedSeriesId = useCoachStore((s) => s.selectedSeriesId);
   const setMatchId = useCoachStore((s) => s.setMatchId);
   const setGameIndex = useCoachStore((s) => s.setGameIndex);
 
   const [series, setSeries] = useState<FeaturedSeries[]>([]);
   const [seriesLoading, setSeriesLoading] = useState(true);
   const [seriesError, setSeriesError] = useState<string | null>(null);
-  const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const [headerSeriesScore, setHeaderSeriesScore] = useState<HeaderSeriesScore | undefined>(undefined);
 
   useEffect(() => {
     let mounted = true;
@@ -48,21 +59,17 @@ export function MatchCatalogProvider({ children }: { children: React.ReactNode }
       .catch((err: unknown) => {
         if (!mounted) return;
         setSeriesLoading(false);
-        setSeriesError(err instanceof Error ? err.message : "Could not load matches from vlr.gg");
+        setSeriesError(err instanceof Error ? err.message : "Could not load matches from GRID");
       });
     return () => {
       mounted = false;
     };
   }, [setMatchId]);
 
-  const openPicker = useCallback(() => setIsPickerOpen(true), []);
-  const closePicker = useCallback(() => setIsPickerOpen(false), []);
-
   const selectMatch = useCallback(
     (id: string) => {
       setMatchId(id);
       setGameIndex(0);
-      setIsPickerOpen(false);
       if (pathname !== "/coach") {
         router.push("/coach");
       }
@@ -75,26 +82,17 @@ export function MatchCatalogProvider({ children }: { children: React.ReactNode }
       series,
       seriesLoading,
       seriesError,
-      isPickerOpen,
-      openPicker,
-      closePicker,
       selectMatch,
+      hasGlobalHeader,
+      headerSeriesScore,
+      setHeaderSeriesScore,
     }),
-    [series, seriesLoading, seriesError, isPickerOpen, openPicker, closePicker, selectMatch]
+    [series, seriesLoading, seriesError, selectMatch, hasGlobalHeader, headerSeriesScore]
   );
 
   return (
     <MatchCatalogContext.Provider value={value}>
       {children}
-      <GameSelectionTool
-        isOpen={isPickerOpen}
-        onClose={closePicker}
-        matches={series}
-        isLoading={seriesLoading}
-        error={seriesError}
-        selectedSeriesId={selectedSeriesId}
-        onSelectMatch={selectMatch}
-      />
     </MatchCatalogContext.Provider>
   );
 }

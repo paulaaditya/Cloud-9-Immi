@@ -21,8 +21,9 @@ ADVICE = {
 }
 
 
-def _settings(monkeypatch, path):
+def _settings(monkeypatch, path, backend="transformers"):
     s = get_settings()
+    monkeypatch.setattr(s, "LOCAL_MODEL_BACKEND", backend)
     monkeypatch.setattr(s, "LOCAL_MODEL_PATH", path)
     return s
 
@@ -270,6 +271,7 @@ def test_local_generate_uses_inference_mode_and_decodes_new_tokens(monkeypatch):
     s = _settings(monkeypatch, "Qwen/Qwen2.5-7B-Instruct")
     monkeypatch.setattr(s, "LOCAL_MODEL_COMPRESSION", "4bit")
     monkeypatch.setattr(s, "LOCAL_MAX_NEW_TOKENS", 160)
+    monkeypatch.setattr(s, "LOCAL_TEMPERATURE", 0.0)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: True)
 
@@ -288,6 +290,136 @@ def test_local_generate_uses_inference_mode_and_decodes_new_tokens(monkeypatch):
     ]
     assert calls["generate_kwargs"]["max_new_tokens"] == 160
     assert calls["generate_kwargs"]["use_cache"] is True
+    assert calls["generate_kwargs"]["do_sample"] is False
     assert calls["generate_kwargs"]["pad_token_id"] == 151643
     assert "attention_mask" in calls["generate_kwargs"]
     assert local_llm.airllm_generate is local_llm.local_generate
+
+
+def test_ollama_generate_sends_expected_payload(monkeypatch):
+    import httpx
+
+    s = get_settings()
+    monkeypatch.setattr(s, "LOCAL_MODEL_BACKEND", "ollama")
+    monkeypatch.setattr(s, "LOCAL_OLLAMA_URL", "http://localhost:11434/")
+    monkeypatch.setattr(s, "LOCAL_OLLAMA_MODEL", "qwen3.5:9b")
+    monkeypatch.setattr(s, "LOCAL_OLLAMA_THINK", False)
+    monkeypatch.setattr(s, "LOCAL_OLLAMA_KEEP_ALIVE", "10m")
+    monkeypatch.setattr(s, "LOCAL_MAX_NEW_TOKENS", 160)
+    monkeypatch.setattr(s, "LOCAL_TEMPERATURE", 0.0)
+
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"message": {"content": "Play anti-flash A main."}})
+
+    out = local_llm.ollama_generate("Question?", "System rules.", transport=httpx.MockTransport(handler))
+    assert out == "Play anti-flash A main."
+    assert seen["url"] == "http://localhost:11434/api/chat"
+    assert seen["body"]["model"] == "qwen3.5:9b"
+    assert seen["body"]["stream"] is False
+    assert seen["body"]["think"] is False
+    assert seen["body"]["keep_alive"] == "10m"
+    assert seen["body"]["options"] == {"num_predict": 160, "temperature": 0.0}
+    assert seen["body"]["messages"] == [
+        {"role": "system", "content": "System rules."},
+        {"role": "user", "content": "Question?"},
+    ]
+
+
+def test_ollama_generate_stream_parses_ndjson(monkeypatch):
+    import httpx
+
+    s = get_settings()
+    monkeypatch.setattr(s, "LOCAL_MODEL_BACKEND", "ollama")
+    monkeypatch.setattr(s, "LOCAL_OLLAMA_MODEL", "qwen3.5:9b")
+
+    lines = [
+        json.dumps({"message": {"content": "Hold "}, "done": False}),
+        "",
+        json.dumps({"message": {"content": "Site A."}, "done": False}),
+        json.dumps({"message": {"content": ""}, "done": True}),
+    ]
+    body = ("\n".join(lines) + "\n").encode("utf-8")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content.decode("utf-8"))["stream"] is True
+        return httpx.Response(200, content=body, headers={"content-type": "application/x-ndjson"})
+
+    chunks = list(local_llm.ollama_generate_stream("Q", "S", transport=httpx.MockTransport(handler)))
+    assert chunks == ["Hold ", "Site A."]
+
+
+def test_ollama_generate_stream_raises_on_error_chunk(monkeypatch):
+    import httpx
+
+    s = get_settings()
+    monkeypatch.setattr(s, "LOCAL_MODEL_BACKEND", "ollama")
+    monkeypatch.setattr(s, "LOCAL_OLLAMA_MODEL", "qwen3.5:9b")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=(json.dumps({"error": "model not found"}) + "\n").encode("utf-8"))
+
+    with pytest.raises(RuntimeError, match="model not found"):
+        list(local_llm.ollama_generate_stream("Q", "S", transport=httpx.MockTransport(handler)))
+
+
+def test_local_generate_dispatches_to_ollama_and_rejects_unknown_backend(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "LOCAL_MODEL_BACKEND", "ollama")
+    monkeypatch.setattr(s, "LOCAL_OLLAMA_MODEL", "qwen3.5:9b")
+    monkeypatch.setattr(local_llm, "ollama_generate", lambda p, sys: f"ollama:{p}")
+    assert local_llm.local_generate("hi", "sys") == "ollama:hi"
+    assert local_llm.active_model_name() == "qwen3.5:9b"
+    assert local_llm.is_configured() is True
+
+    monkeypatch.setattr(s, "LOCAL_MODEL_BACKEND", "unknown")
+    with pytest.raises(ValueError, match="LOCAL_MODEL_BACKEND"):
+        local_llm.local_generate("hi", "sys")
+    with pytest.raises(ValueError, match="LOCAL_MODEL_BACKEND"):
+        list(local_llm.local_generate_stream("hi", "sys"))
+
+
+def test_local_call_uses_ollama_model_name(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "LOCAL_MODEL_BACKEND", "ollama")
+    monkeypatch.setattr(s, "LOCAL_OLLAMA_MODEL", "qwen3.5:9b")
+    out = local_llm.local_call(
+        ADVICE,
+        generate=lambda p, sys: json.dumps({"call": "Expect Site 3, 36.6% of plants.", "priorities": ["Hold Site 3"]}),
+    )
+    assert out["available"] is True
+    assert out["model"] == "qwen3.5:9b"
+
+
+def test_ollama_payload_includes_bounded_history(monkeypatch):
+    import httpx
+
+    s = get_settings()
+    monkeypatch.setattr(s, "LOCAL_MODEL_BACKEND", "ollama")
+    monkeypatch.setattr(s, "LOCAL_OLLAMA_MODEL", "qwen3.5:9b")
+
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"message": {"content": "Follow-up answer."}})
+
+    history = [
+        {"role": "user", "content": f"q{i}"} if i % 2 == 0 else {"role": "assistant", "content": f"a{i}"}
+        for i in range(10)
+    ]
+    out = local_llm.ollama_generate(
+        "Latest question",
+        "System",
+        transport=httpx.MockTransport(handler),
+        history=history,
+    )
+    assert out == "Follow-up answer."
+    msgs = seen["body"]["messages"]
+    assert msgs[0] == {"role": "system", "content": "System"}
+    assert msgs[-1] == {"role": "user", "content": "Latest question"}
+    # Capped at last 8 messages (4 turns) + system + current user = 10
+    assert len(msgs) == 10

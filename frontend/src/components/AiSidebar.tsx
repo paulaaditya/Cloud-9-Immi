@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, History, Plus, Trash2 } from "lucide-react";
 import { useCoachStore } from "../store/coachStore";
-import { sendChatMessage, type MomentContextPayload } from "../lib/api";
+import { streamChatMessage, type MomentContextPayload } from "../lib/api";
 import { clock } from "../lib/replayMath";
 import { WINGMAN_ICON } from "../lib/valorantAssets";
 import {
@@ -63,6 +63,7 @@ export function AiSidebar() {
   const currentGameIndex = useCoachStore((s) => s.currentGameIndex);
   const messages = useCoachStore((s) => s.chatMessages);
   const addChatMessage = useCoachStore((s) => s.addChatMessage);
+  const updateLastAssistantMessage = useCoachStore((s) => s.updateLastAssistantMessage);
   const setChatMessages = useCoachStore((s) => s.setChatMessages);
   const activeReplayContext = useCoachStore((s) => s.activeReplayContext);
   const pinnedMoment = useCoachStore((s) => s.pinnedMoment);
@@ -70,7 +71,9 @@ export function AiSidebar() {
 
   const [draft, setDraft] = useState("");
   const [isSending, setIsSending] = useState(false);
+  const [hasStreamedToken, setHasStreamedToken] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [threadId, setThreadId] = useState<string>(() => newThreadId());
@@ -83,6 +86,7 @@ export function AiSidebar() {
     } catch {
       /* ignore */
     }
+    setHydrated(true);
   }, []);
 
   useEffect(() => {
@@ -141,10 +145,14 @@ export function AiSidebar() {
   async function ask(text: string) {
     const question = text.trim();
     if (!question || isSending) return;
+    const priorHistory = messages.slice(-8);
     setShowHistory(false);
     addChatMessage({ role: "user", text: question });
     setDraft("");
     setIsSending(true);
+    setHasStreamedToken(false);
+    let streamed = "";
+    let startedBubble = false;
     try {
       const momentPayload: MomentContextPayload | null = pinnedMoment
         ? {
@@ -160,48 +168,65 @@ export function AiSidebar() {
               vod_t: activeReplayContext.vodT,
             }
           : null;
-      const reply = await sendChatMessage(question, selectedSeriesId, currentGameIndex, momentPayload);
-      addChatMessage({ role: "assistant", text: reply });
-    } catch {
-      addChatMessage({
-        role: "assistant",
-        text: "Could not reach the coach service. Check that the backend is running on port 8000.",
+      const reply = await streamChatMessage(question, selectedSeriesId, currentGameIndex, momentPayload, {
+        history: priorHistory,
+        onToken: (chunk) => {
+          streamed += chunk;
+          if (!startedBubble) {
+            startedBubble = true;
+            setHasStreamedToken(true);
+            addChatMessage({ role: "assistant", text: streamed });
+          } else {
+            updateLastAssistantMessage(streamed);
+          }
+        },
       });
+      if (startedBubble) {
+        updateLastAssistantMessage(reply);
+      } else {
+        addChatMessage({ role: "assistant", text: reply });
+      }
+    } catch {
+      if (!startedBubble) {
+        addChatMessage({
+          role: "assistant",
+          text: "Could not reach the coach service. Check that the backend is running on port 8000.",
+        });
+      }
     } finally {
       setIsSending(false);
+      setHasStreamedToken(false);
     }
-  }
-
-  if (collapsed) {
-    return (
-      <aside
-        aria-label="AI Coach"
-        className="ai-rail-enter flex-shrink-0 flex lg:flex-col items-center gap-3 border-l border-sky-400/60 bg-gradient-to-b from-sky-300/80 via-sky-200 to-sky-100 px-2 py-3 lg:w-14"
-      >
-        <button
-          type="button"
-          aria-label="Open AI coach"
-          title="Open Wingman (AI coach)"
-          onClick={() => toggleCollapsed(false)}
-          className="ai-chip group flex flex-col items-center gap-1 rounded-xl p-1 hover:bg-sky-100"
-        >
-          <WingmanAvatar size={34} className="ai-bob" />
-          <ChevronLeft className="h-3.5 w-3.5 text-sky-600 transition-transform group-hover:-translate-x-0.5" aria-hidden="true" />
-        </button>
-        {messages.length > 0 && (
-          <span className="rounded-full bg-[#008cd4] px-1.5 text-[10px] font-bold text-white" title="Messages in this chat">
-            {messages.length}
-          </span>
-        )}
-      </aside>
-    );
   }
 
   return (
     <aside
       aria-label="AI Coach"
-      className="ai-sidebar-enter w-full lg:w-[360px] flex-shrink-0 flex flex-col min-h-0 bg-gradient-to-b from-sky-300/80 via-sky-200/80 to-sky-100 border-l border-sky-400/60"
+      data-collapsed={collapsed ? "true" : "false"}
+      className={`${hydrated ? "ai-sidebar-shell " : ""}flex-shrink-0 flex flex-col min-h-0 overflow-hidden bg-gradient-to-b from-sky-300/80 via-sky-200/80 to-sky-100 border-l border-sky-400/60 ${
+        collapsed ? "w-full lg:w-14" : "w-full lg:w-[360px]"
+      }`}
     >
+      {collapsed ? (
+        <div className="ai-sidebar-panel flex lg:flex-col items-center gap-3 px-2 py-3 opacity-100">
+          <button
+            type="button"
+            aria-label="Open AI coach"
+            title="Open Wingman (AI coach)"
+            onClick={() => toggleCollapsed(false)}
+            className="ai-chip group flex flex-col items-center gap-1 rounded-xl p-1 hover:bg-sky-100"
+          >
+            <WingmanAvatar size={34} className="ai-bob" />
+            <ChevronLeft className="h-3.5 w-3.5 text-sky-600 transition-transform group-hover:-translate-x-0.5" aria-hidden="true" />
+          </button>
+          {messages.length > 0 && (
+            <span className="rounded-full bg-[#008cd4] px-1.5 text-[10px] font-bold text-white" title="Messages in this chat">
+              {messages.length}
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="ai-sidebar-panel flex-1 min-h-0 flex flex-col w-full lg:w-[360px] opacity-100">
       <div className="px-3 py-2.5 border-b border-sky-400/60 bg-gradient-to-r from-sky-300/80 to-sky-200/40 flex items-center gap-2">
         <h2 className="flex items-center" title="Wingman (AI coach)">
           <WingmanAvatar size={32} className="ai-bob" />
@@ -323,13 +348,13 @@ export function AiSidebar() {
                 </div>
               )
             )}
-            {isSending && (
+            {isSending && !hasStreamedToken && (
               <div className="ai-msg-in mr-4 flex items-center gap-2 text-xs text-slate-500">
                 <WingmanAvatar size={24} className="ai-bob" />
                 <span aria-hidden className="ai-typing inline-flex gap-1 rounded-lg border border-sky-200 bg-white/80 px-2.5 py-2">
                   <span /> <span /> <span />
                 </span>
-                <span>Wingman is thinking. This can take a minute.</span>
+                <span>Wingman is thinking...</span>
               </div>
             )}
             <div ref={endRef} />
@@ -377,6 +402,8 @@ export function AiSidebar() {
           Send
         </button>
       </form>
+        </div>
+      )}
     </aside>
   );
 }

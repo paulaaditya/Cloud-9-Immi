@@ -42,4 +42,36 @@ describe("AiAnalysisPanel", () => {
     expect(screen.queryByText("Round two notes.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /analyze round 3/i })).toBeInTheDocument();
   });
+
+  it("streams round debrief tokens via SSE", async () => {
+    const sseText =
+      'data: {"type":"token","text":"Hold "}\n\n' +
+      'data: {"type":"token","text":"A Main crossfire."}\n\n' +
+      'data: {"type":"done","available":true,"model":"qwen3.5:9b","text":"Hold A Main crossfire."}\n\n';
+    const bytes = Uint8Array.from(Buffer.from(sseText, "utf-8"));
+    let idx = 0;
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: (k: string) => (k.toLowerCase() === "content-type" ? "text/event-stream" : null) },
+        body: {
+          getReader: () => ({
+            read: async () => {
+              if (idx === 0) {
+                idx += 1;
+                return { done: false, value: bytes };
+              }
+              return { done: true, value: undefined };
+            },
+          }),
+        },
+      } as unknown as Response)
+    ) as jest.Mock;
+
+    render(<AiAnalysisPanel seriesId="s1" gameIndex={0} roundNumber={4} />);
+    fireEvent.click(screen.getByRole("button", { name: /analyze round 4/i }));
+    await waitFor(() => expect(screen.getByText("Hold A Main crossfire.")).toBeInTheDocument());
+    const [url] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toContain("/api/v1/analysis/round/stream");
+  });
 });

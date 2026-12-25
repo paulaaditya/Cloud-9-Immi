@@ -287,3 +287,46 @@ def test_label_inference_fills_unlabelled_rounds_and_caps_end_times():
     starts = {rt["round_n"]: rt["vod_start_s"] for rt in rounds}
     assert starts == {1: 100.0, 2: 300.0, 3: 500.0, 4: 700.0}
     assert rounds[0]["vod_end_s"] <= 300.0
+
+
+def test_map_segment_selects_segment_matching_target_start_time():
+    from src.vod.round_tracker import _map_segment
+
+    # Map 1 (10 rounds, t=262..1400) vs longer Map 3 (15 rounds, t=5148..7000)
+    obs = [(262.0 + r * 60.0 + i * 5.0, r) for r in range(1, 11) for i in range(2)]
+    obs += [(5148.0 + r * 60.0 + i * 5.0, r) for r in range(1, 16) for i in range(2)]
+
+    picked_map1 = _map_segment(obs, target_start_s=262.0)
+    assert all(ts < 2000.0 for ts, _ in picked_map1)
+
+    picked_map3 = _map_segment(obs, target_start_s=5148.0)
+    assert all(ts >= 5000.0 for ts, _ in picked_map3)
+
+
+def test_analyze_youtube_vod_rounds_passes_window_for_t_param_and_records_url(tmp_path):
+    fake_crop = np.zeros((108, 576, 3), dtype=np.uint8)
+    frames = [(2685.0, fake_crop), (2690.0, fake_crop)]
+    ocr_outputs = iter(["1:35", "1:30"])
+
+    with patch("src.vod.round_tracker.cache_dir", return_value=tmp_path), \
+         patch("src.vod.preprocessor.cache_dir", return_value=tmp_path), \
+         patch("src.vod.round_tracker.extract_frames_from_youtube", return_value=frames) as mock_extract, \
+         patch("src.vod.round_tracker.load_trocr_model", return_value=(MagicMock(), MagicMock())), \
+         patch("src.vod.round_tracker.ocr_hud_round", return_value=None), \
+         patch("src.vod.round_tracker.ocr_hud_timer", side_effect=lambda *a, **kw: next(ocr_outputs)):
+        analysis = analyze_youtube_vod_rounds(
+            "729749",
+            "haven",
+            "https://youtu.be/LN73fH5Keyg?t=2681",
+            expected_rounds=24,
+            end_s=5148.0,
+        )
+
+    mock_extract.assert_called_once_with(
+        "https://youtu.be/LN73fH5Keyg?t=2681",
+        sample_fps=0.2,
+        crop_region="top_center",
+        start_s=2681.0,
+        end_s=5148.0,
+    )
+    assert analysis["youtube_url"] == "https://youtu.be/LN73fH5Keyg?t=2681"

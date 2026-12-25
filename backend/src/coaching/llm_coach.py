@@ -62,17 +62,46 @@ class LLMCoachService:
         round_obj: ParsedRound,
         mistakes: List[AttributedMistake],
         player_stats: Optional[Dict[str, VLRPlayerStat]] = None,
+        *,
+        replay_round: Optional[Dict[str, Any]] = None,
+        map_name: Optional[str] = None,
     ) -> RoundCoachingInsight:
         culprit = (
             mistakes[0].player_name or mistakes[0].player_id if mistakes else None
         )
         tax = sum(m.win_prob_delta for m in mistakes) if mistakes else 0.0
 
+        plant_site: Optional[str] = None
+        first_kloc: Optional[str] = None
+        first_vloc: Optional[str] = None
+        spatial_notes: List[str] = []
+        if isinstance(replay_round, dict):
+            if map_name:
+                spatial_notes.append(f"Map: {map_name}")
+            plant = replay_round.get("plant")
+            if isinstance(plant, dict):
+                plant_site = plant.get("site") or plant.get("loc")
+                if plant_site:
+                    spatial_notes.append(f"Spike planted at {plant_site}")
+            defuse = replay_round.get("defuse")
+            if isinstance(defuse, dict) and defuse.get("loc"):
+                spatial_notes.append(f"Spike defused at {defuse['loc']}")
+            kills = sorted(replay_round.get("kills") or [], key=lambda k: k.get("t", 0.0))
+            first_kill = next((k for k in kills if k.get("first")), kills[0] if kills else None)
+            if isinstance(first_kill, dict):
+                first_kloc = first_kill.get("killer_loc")
+                first_vloc = first_kill.get("victim_loc")
+                if first_kloc and first_vloc:
+                    spatial_notes.append(f"Opening duel: {first_kloc} -> {first_vloc}")
+                elif first_vloc:
+                    spatial_notes.append(f"Opening casualty at {first_vloc}")
+        spatial_suffix = f" Spatial context: {'; '.join(spatial_notes)}." if spatial_notes else ""
+
         if self.model_backend == "llama_cpp" and self._llm:
             try:
                 prompt_text = (
                     f"Round {round_obj.round_number}. Winner: {round_obj.round_winner_name}. "
-                    f"Mistakes: {[m.model_dump() for m in mistakes]}."
+                    f"Mistakes: {[m.model_dump() for m in mistakes]}.{spatial_suffix}"
                 )
                 response = self._llm.create_chat_completion(
                     messages=[
@@ -93,7 +122,7 @@ class LLMCoachService:
             try:
                 prompt_text = (
                     f"Round {round_obj.round_number}. Winner: {round_obj.round_winner_name}. "
-                    f"Mistakes: {[m.model_dump() for m in mistakes]}."
+                    f"Mistakes: {[m.model_dump() for m in mistakes]}.{spatial_suffix}"
                 )
                 async with httpx.AsyncClient(timeout=3.0) as client:
                     resp = await client.post(
@@ -118,10 +147,16 @@ class LLMCoachService:
                 )
 
         # Deterministic / Mock synthesis (fast and guaranteed schema compliant)
+        plant_note = f" (spike planted at {plant_site})" if plant_site else ""
+        duel_note = ""
+        if first_kloc and first_vloc:
+            duel_note = f" Opening duel occurred {first_kloc} -> {first_vloc}."
+        elif first_vloc:
+            duel_note = f" Opening casualty occurred at {first_vloc}."
         narrative = (
             f"Round {round_obj.round_number} concluded with "
             f"{round_obj.round_winner_name or 'opponent'} victory by "
-            f"{round_obj.win_condition or 'elimination'}."
+            f"{round_obj.win_condition or 'elimination'}{plant_note}.{duel_note}"
         )
 
         if mistakes:
